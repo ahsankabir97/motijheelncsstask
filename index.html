@@ -2854,6 +2854,7 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
           <div class="fg"><label><i class="fas fa-tags"></i>Request Type</label><input type="text" id="cr-type" autocomplete="off"></div>
           <div class="fg"><label><i class="fas fa-map"></i>Area</label><input type="text" id="cr-area" autocomplete="off"></div>
           <div class="fg"><label><i class="fas fa-phone"></i>Contact Number</label><input type="text" id="cr-contact" autocomplete="off" placeholder="01XXXXXXXXX"></div>
+          <div class="fg"><label><i class="fas fa-calendar-day"></i>Execute Date</label><input type="text" id="cr-exec" autocomplete="off" placeholder="DD/MM/YYYY"></div>
           <div class="fg cr-span2 cr-address"><label><i class="fas fa-map-marker-alt"></i>Address (type manually)</label><input type="text" id="cr-address" autocomplete="off" placeholder="Enter client address" onkeydown="if(event.key==='Enter')submitCR()"></div>
         </div>
         <div class="submit-row" style="justify-content:flex-end;gap:10px">
@@ -2872,7 +2873,7 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
           </span>
         </div>
         <div class="tbl-wrap"><table class="cr-table">
-          <thead><tr><th>#</th><th>Ticket ID</th><th>Client</th><th>Area &amp; Address</th><th>Engineer / Technician</th><th>Action</th></tr></thead>
+          <thead><tr><th>#</th><th>Ticket ID</th><th>Client</th><th>Area &amp; Address</th><th>Execute Date</th><th>Engineer / Technician</th><th>Action</th></tr></thead>
           <tbody id="cr-open-tbody"></tbody>
         </table></div>
       </div>
@@ -2888,7 +2889,7 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
           </span>
         </div>
         <div class="tbl-wrap cr-done-wrap"><table class="cr-table">
-          <thead><tr><th>#</th><th>Ticket ID</th><th>Client</th><th>Area &amp; Address</th><th>Engineer / Technician</th><th>Done</th></tr></thead>
+          <thead><tr><th>#</th><th>Ticket ID</th><th>Client</th><th>Area &amp; Address</th><th>Execute Date</th><th>Engineer / Technician</th><th>Done</th></tr></thead>
           <tbody id="cr-done-tbody"></tbody>
         </table></div>
       </div>
@@ -8384,8 +8385,8 @@ document.addEventListener('DOMContentLoaded', function(){
 </style>
 <script id="cr-script">
 // ===== CHANGE REQUEST: parse a pasted CR row, save it, assign it, mark it Done =====
-const CR_FIELDS = { ticket:'cr-ticket', clientName:'cr-client', reqType:'cr-type', area:'cr-area', contact:'cr-contact' };
-const CR_LABELS = { ticket:'Ticket ID', clientName:'Client Name', reqType:'Request Type', area:'Area', contact:'Contact Number' };
+const CR_FIELDS = { ticket:'cr-ticket', clientName:'cr-client', reqType:'cr-type', area:'cr-area', contact:'cr-contact', execAt:'cr-exec' };
+const CR_LABELS = { ticket:'Ticket ID', clientName:'Client Name', reqType:'Request Type', area:'Area', contact:'Contact Number', execAt:'Execute Date' };
 let crEditKey = '';
 let crFilledTicket = '';
 
@@ -8421,6 +8422,7 @@ function parseCRRow(raw){
   if(!dates.length) return out;
   out.reqAt = clean(dates[0][0]);
   out.schedAt = dates[1] ? clean(dates[1][0]) : '';
+  out.execAt = out.schedAt;   // Execute Date
   const lastDate = dates[dates.length-1];
   const tail = s.slice(lastDate.index + lastDate[0].length);
 
@@ -8573,6 +8575,16 @@ function crCompareOld(a, b){
   const x = crSortKey(a), y = crSortKey(b);
   return (x[0] - y[0]) || (x[1] - y[1]);
 }
+function crExecTs(t){ return t.execTs || crReqTs(t.execAt) || 0; }
+// Execute Date wise: nearest date first, tickets without Execute Date go to the bottom
+function crCompareExec(a, b){
+  const x = crExecTs(a), y = crExecTs(b);
+  if(x && y && x !== y) return x - y;
+  if(x && !y) return -1;
+  if(!x && y) return 1;
+  return crCompareOld(a, b);
+}
+function crExecFmt(t){ return String(t.execAt||'').replace(/\s+12:00(?::00)?\s*AM$/i,''); }
 function crReqTs(str){
   const m = String(str||'').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M))?/i);
   if(!m) return 0;
@@ -8604,7 +8616,7 @@ async function crAutoImport(list){
       const x = fresh[i];
       if(!x.clientName){ fail++; continue; }
       const data = { ticket:x.ticket, clientName:x.clientName, reqType:x.reqType||'', area:x.area||'', contact:x.contact||'',
-        address:x.address||'', reqAt:x.reqAt||'', reqTs:crReqTs(x.reqAt),
+        address:x.address||'', reqAt:x.reqAt||'', reqTs:crReqTs(x.reqAt), execAt:x.execAt||'', execTs:crReqTs(x.execAt),
         id: base + (fresh.length - i), status:'pending', submittedBy: currentUser.username, submittedByName: currentUser.name };
       if(await window._fbPushCR(data)){ ok++; crJustSaved.set(x.ticket.toUpperCase(), Date.now()); if(!data.address) noAddr++; } else fail++;
     }
@@ -8656,7 +8668,7 @@ function crBulkClear(){
 function crBulkShow(list){
   const existing = new Set((window.changeRequests||[]).map(x => String(x.ticket||'').toUpperCase()));
   crBulk = list.map(p => ({ ticket:p.ticket||'', clientName:p.clientName||'', reqType:p.reqType||'', area:p.area||'',
-    contact:p.contact||'', address:p.address||'', dup: existing.has(String(p.ticket||'').toUpperCase()) }));
+    contact:p.contact||'', address:p.address||'', execAt:p.execAt||'', dup: existing.has(String(p.ticket||'').toUpperCase()) }));
   crBulkRender();
   const g = document.querySelector('#page-cr .cr-grid'); if(g) g.style.display = 'none';
   crEl('cr-bulk').style.display = '';
@@ -8708,7 +8720,7 @@ async function submitCRBulk(){
   for(let i = 0; i < todo.length; i++){
     const x = todo[i];
     const data = { ticket:x.ticket.trim(), clientName:x.clientName.trim(), reqType:x.reqType.trim(), area:x.area.trim(),
-      contact:x.contact.trim(), address:x.address.trim(),
+      contact:x.contact.trim(), address:x.address.trim(), execAt:(x.execAt||'').trim(), execTs:crReqTs(x.execAt),
       id: base + (todo.length - i), status:'pending', submittedBy: currentUser.username, submittedByName: currentUser.name };
     if(await window._fbPushCR(data)) saved.add(x.ticket);
   }
@@ -8733,7 +8745,7 @@ function autoFillCR(){
   crFilledTicket = p.ticket;
   Object.entries(CR_FIELDS).forEach(([k,id]) => crEl(id).value = p[k] || '');
   if(p.address) crEl('cr-address').value = p.address;
-  const missing = Object.keys(CR_FIELDS).filter(k => k !== 'contact' && !p[k]).map(k => CR_LABELS[k]);
+  const missing = Object.keys(CR_FIELDS).filter(k => k !== 'contact' && k !== 'execAt' && !p[k]).map(k => CR_LABELS[k]);
   const notes = [];
   if(list.length === 0 && p.rows > 1) notes.push('Several rows pasted - only the first one was filled.');
   if(missing.length) notes.push('Please check, not found: ' + missing.join(', ') + '.');
@@ -8760,6 +8772,7 @@ async function submitCR(){
   const data = {};
   Object.entries(CR_FIELDS).forEach(([k,id]) => data[k] = crEl(id).value.trim());
   data.address = crEl('cr-address').value.trim();
+  data.execTs = crReqTs(data.execAt);
   if(data.ticket && !crIsCR(data.ticket)){ toast('⚠ Only tickets starting with CR- can be entered in Change Request!'); crEl('cr-ticket').focus(); return; }
   if(!data.ticket || !data.clientName || !data.area || !data.address){
     toast('⚠ Please fill Ticket ID, Client Name, Area and Address!');
@@ -9071,7 +9084,7 @@ function renderCR(){
 
   const q = crEl('cr-search').value.toLowerCase().trim();
   const match = t => !q || [t.ticket,t.clientName,t.reqType,t.area,t.address,t.contact,states.get(t).eng,states.get(t).techs.join(' ')].join(' ').toLowerCase().includes(q);
-  const open = openAll.filter(match).sort(crCompareOld);
+  const open = openAll.filter(match).sort(crCompareExec);
   const todayISO = new Date().toLocaleDateString('en-CA');
   let fromISO = window.crDoneFrom || todayISO, toISO = window.crDoneTo || todayISO;
   if(fromISO > toISO){ const x = fromISO; fromISO = toISO; toISO = x; }
@@ -9095,12 +9108,13 @@ function renderCR(){
       + '<td><span class="cr-id">' + e(t.ticket) + '</span><br><span class="cr-chip ' + st + '">' + st.toUpperCase() + '</span></td>'
       + '<td class="cr-left"><span class="cr-main">' + e(t.clientName) + '</span>' + sub('', t.reqType) + '</td>'
       + '<td class="cr-left"><span class="cr-main">' + e(t.area || '—') + '</span>' + sub('', t.address) + sub('📞 ', t.contact) + '</td>'
+      + '<td class="cr-exec">' + (crExecFmt(t) ? e(crExecFmt(t)) : '—') + '</td>'
       + '<td>' + (s.eng ? '<span class="cr-main">' + e(s.eng) + '</span>' + sub('Tech: ', s.techs.join(', ')) : '<span class="cr-sub">Not assigned</span>') + '</td>';
   };
-  const empty = msg => '<tr><td colspan="6" class="cr-empty">' + msg + '</td></tr>';
+  const empty = msg => '<tr><td colspan="7" class="cr-empty">' + msg + '</td></tr>';
 
   const act = canSeeRunningTask() && canAccessCR();
-  openTb.innerHTML = open.length ? open.map((t,i) => '<tr>' + common(t,i)
+  openTb.innerHTML = open.length ? open.map((t,i) => '<tr class="' + (states.get(t).status === 'assigned' ? 'cr-assigned' : '') + '">' + common(t,i)
     + '<td class="cr-actions">'
     + (act ? '<button class="cr-btn assign" onclick="openCRModal(\'' + t.firebaseKey + '\',\'assign\')">' + (states.get(t).status === 'assigned' ? 'Reassign' : 'Assign') + '</button>'
            + '<button class="cr-btn done" onclick="doneCR(\'' + t.firebaseKey + '\')">Done</button>' : '')
@@ -9528,6 +9542,14 @@ input::placeholder{text-align:center}
 #page-cr .cr-empty{padding:12px !important}
 /* Request type (under Client name) in orange */
 #page-cr .cr-table tbody td:nth-child(3) .cr-sub{color:#ea580c !important;font-weight:800 !important;letter-spacing:.2px}
+/* Execute Date column in orange */
+/* Assigned (running) row: whole row light orange, same as Execute Date cells */
+#page-cr .tbl-card.cr-card .cr-table tr.cr-assigned td{background:#ffedd5 !important;color:#c2410c !important;font-weight:800 !important;border-bottom-color:#fdd9b0 !important}
+#page-cr .tbl-card.cr-card .cr-table tr.cr-assigned td .cr-main,#page-cr .tbl-card.cr-card .cr-table tr.cr-assigned td .cr-id,#page-cr .tbl-card.cr-card .cr-table tr.cr-assigned td .cr-sub{color:#c2410c !important;font-weight:800 !important}
+#page-cr .cr-grid .cr-address{grid-column:span 4}
+#page-cr .cr-table th:nth-child(7){width:1%}
+#page-cr .tbl-card.cr-card .cr-table th:nth-child(5){white-space:nowrap}
+#page-cr .tbl-card.cr-card .cr-table td.cr-exec{background:#ffedd5 !important;color:#c2410c !important;font-weight:800 !important;white-space:nowrap}
 </style>
 <script>
 /* Frozen table header: auto-align to the very top of the scroll area (no gap, no rows showing above it) */
