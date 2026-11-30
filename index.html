@@ -239,6 +239,7 @@ onValue(fiberTeamTicketsRef, (snapshot) => {
       window.fiberTeamTickets.sort((a, b) => (b.id || 0) - (a.id || 0));
     }
     if (typeof renderFiberTeamTickets === 'function') renderFiberTeamTickets();
+    if (typeof renderCR === 'function') renderCR();
   }, (error) => {
     console.error("Firebase error (fiberTeamTickets):", error);
   });
@@ -267,6 +268,35 @@ window._fbImportWaLogs = async function(entries) {
 };
 window._fbClearWaLogs = async function() {
   try { await remove(waLogsRef); return true; } catch(e) { console.error(e); return false; }
+};
+
+// ===== CHANGE REQUEST (own path: changeRequests) =====
+const changeReqRef = ref(db, 'changeRequests');
+onValue(changeReqRef, (snapshot) => {
+    const data = snapshot.val();
+    window.changeRequests = data ? Object.entries(data).map(([k,v]) => ({ ...v, firebaseKey: k })).sort((a,b) => (b.id||0) - (a.id||0)) : [];
+    window.crError = false;
+    if (typeof renderCR === 'function') renderCR();
+  }, (error) => {
+    console.error('Firebase error (changeRequests):', error);
+    window.crError = true;
+    if (typeof renderCR === 'function') renderCR();
+  });
+window._fbPushCR = async function(data) {
+  try { await push(changeReqRef, data); return true; } catch(e) { console.error('CR save failed', e); return false; }
+};
+// Running Task rows created / changed from a Change Request
+window._fbPushFiberCR = async function(data) {
+  try { const r = await push(fiberTeamTicketsRef, data); return r.key; } catch(e) { console.error('CR running task save failed', e); return null; }
+};
+window._fbUpdateFiberCR = async function(key, fields) {
+  try { await update(ref(db, 'fiberTeamTickets/' + key), fields); return true; } catch(e) { console.error('CR running task update failed', e); return false; }
+};
+window._fbUpdateCR = async function(key, fields) {
+  try { await update(ref(db, 'changeRequests/' + key), fields); return true; } catch(e) { console.error('CR update failed', e); return false; }
+};
+window._fbDeleteCR = async function(key) {
+  try { await remove(ref(db, 'changeRequests/' + key)); return true; } catch(e) { console.error('CR delete failed', e); return false; }
 };
 
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzLrnx5cLKn1jP1W4sEKdd1tWAaBePaLG4Z_7cke3-nZ5jcsGu61i6nWudG7mcPBXkb6Q/exec';
@@ -1969,6 +1999,21 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
   </div>
 </div>
 
+<!-- ===== CHANGE REQUEST: ASSIGN / DONE MODAL ===== -->
+<div class="modal-overlay" id="cr-modal" onclick="if(event.target===this)closeCRModal()">
+  <div class="modal-box" style="width:440px;max-height:90vh;overflow-y:auto">
+    <div class="modal-title"><i class="fas fa-user-check" id="cr-m-icon"></i><span id="cr-m-title">Assign</span><span id="cr-m-ticket" style="margin-left:6px;color:var(--muted);font-weight:700;font-size:.72rem"></span></div>
+    <div class="modal-field"><label>Engineer Name</label><select id="cr-m-eng"></select></div>
+    <div class="modal-field"><label>Technician Name <span style="opacity:.6;text-transform:none">(one or more)</span></label><div class="tech-btn-row" id="cr-m-techs"></div></div>
+    <div id="cr-m-note" style="display:none;font-size:.74rem;font-weight:700;color:var(--muted);font-family:'Exo 2',sans-serif;margin-bottom:6px">Next, Ticket Entry opens. The task is Done after you submit there.</div>
+    <div class="modal-err" id="cr-m-err"></div>
+    <div class="modal-btns">
+      <button type="button" class="btn-modal-cancel" onclick="closeCRModal()"><i class="fas fa-times"></i> Cancel</button>
+      <button type="button" class="btn-modal-ok" id="cr-m-ok" onclick="saveCRModal()">Save</button>
+    </div>
+  </div>
+</div>
+
 <!-- ===== CUSTOM DOWNLOAD REPORT MODAL ===== -->
 <div class="modal-overlay" id="download-report-modal" onclick="if(event.target===this)closeDownloadReportModal()">
   <div class="modal-box" style="max-height:90vh;overflow-y:auto" onclick="event.stopPropagation()">
@@ -2157,12 +2202,11 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
     <div class="nav-item" title="Dashboard" onclick="showPage('maindash',this)"><div class="nav-icon-wrap ic-dash"><i class="fas fa-tachometer-alt"></i></div><span class="nav-label">Dashboard</span></div>
 <div class="nav-item active" title="Ticket Entry" onclick="showPage('dashboard',this)"><div class="nav-icon-wrap ic-ticket"><i class="fas fa-ticket-alt"></i></div><span class="nav-label">Ticket Entry</span></div>
     <div class="nav-item" id="nav-mytask" style="display:none" title="My Task" onclick="showPage('mytask',this)"><div class="nav-icon-wrap ic-mytask"><i class="fas fa-calendar-check"></i></div><span class="nav-label">My Task</span></div>
-    <div class="nav-item" id="nav-item-runningtask" title="Running Task" onclick="showPage('runningtask',this)"><div class="nav-icon-wrap ic-running"><i class="fas fa-tasks"></i></div><span class="nav-label">Running Task</span><span id="nav-running-count" class="nav-count-badge" style="display:none">0</span></div>
-    <div class="nav-item" title="Task Report" onclick="showPage('taskreport',this)"><div class="nav-icon-wrap ic-report"><i class="fas fa-chart-bar"></i></div><span class="nav-label">Task Report</span></div>
+        <div class="nav-item" title="Task Report" onclick="showPage('taskreport',this)"><div class="nav-icon-wrap ic-report"><i class="fas fa-chart-bar"></i></div><span class="nav-label">Task Report</span></div>
     <div class="nav-item eng-visible" id="nav-alltask" title="All Completed Tasks" onclick="showPage('alltask',this)"><div class="nav-icon-wrap ic-alltask"><i class="fas fa-clipboard-list"></i></div><span class="nav-label">All Completed Tasks</span></div>
     <div class="nav-item eng-visible" id="nav-devices" title="Used Devices" onclick="showPage('devices',this)"><div class="nav-icon-wrap ic-devices"><i class="fas fa-network-wired"></i></div><span class="nav-label">Used Devices</span></div>
     <div class="nav-item eng-visible" id="nav-wifi" title="WiFi Scoring" onclick="showPage('wifi',this)"><div class="nav-icon-wrap ic-wifi"><i class="fas fa-wifi"></i></div><span class="nav-label">WiFi Scoring</span></div>
-    <div class="nav-item" id="nav-segun-normal" style="display:none" title="Segun Inventory" onclick="openSegunInventory()"><div class="nav-icon-wrap ic-inventory"><i class="fas fa-warehouse"></i></div><span class="nav-label">Segun Inventory</span></div>
+        <div class="nav-item" id="nav-segun-normal" style="display:none" title="Segun Inventory" onclick="openSegunInventory()"><div class="nav-icon-wrap ic-inventory"><i class="fas fa-warehouse"></i></div><span class="nav-label">Segun Inventory</span></div>
     <div class="nav-item" id="nav-leave-roster-normal" style="display:none" title="Leave &amp; Roaster Mgmt" onclick="openLeaveRoster()"><div class="nav-icon-wrap ic-roster"><i class="fas fa-calendar-check"></i></div><span class="nav-label">Leave &amp; Roaster Mgmt</span></div>
     <!-- Separate group: Inventory Report & Technician Task (open as full-screen overlays) -->
     <div class="nav-grp-div" id="rep-div-top" aria-hidden="true" style="display:none"></div>
@@ -2305,7 +2349,8 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
     <div class="page active" id="page-dashboard">
       <div class="dash-tabs">
         <button type="button" class="dash-tab-btn active" id="dashtab-daily-btn" onclick="switchDashTab('daily')"><i class="fas fa-ticket-alt"></i> Engineer Task</button>
-        <button type="button" class="dash-tab-btn" id="dashtab-fiber-btn" onclick="switchDashTab('fiber')"><i class="fas fa-network-wired"></i> BackOffice support</button>
+        <button type="button" class="dash-tab-btn" id="dashtab-fiber-btn" onclick="switchDashTab('fiber')"><i class="fas fa-network-wired"></i> BackOffice support <span class="cr-tab-count tab-rt-count" style="display:none">0</span></button>
+        <button type="button" class="dash-tab-btn tab-cr-btn" id="dashtab-cr-btn" style="display:none" onclick="openCRTab()"><i class="fas fa-right-left"></i> ChangeRequest <span id="dashtab-cr-count" class="cr-tab-count" style="display:none">0</span></button>
         <button type="button" class="dash-tab-btn" id="dashtab-walog-btn" style="display:none" onclick="switchDashTab('walog')"><i class="fab fa-whatsapp"></i> WhatsApp Log</button>
       </div>
       <div class="dash-subtab" id="dashsub-daily">
@@ -2386,7 +2431,7 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
             </button>
             <input type="hidden" id="f-bnoc" value="NO">
           </div>
-          <div class="fg"><label><i class="fas fa-network-wired"></i>ONU MAC-Address</label>
+          <div class="fg"><label id="f-mac-label"><i class="fas fa-network-wired"></i>ONU MAC-Address</label>
             <input type="text" id="f-mac" placeholder="Enter ONU MAC if used">
           </div>
           <div class="fg"><label><i class="fas fa-wifi"></i>WiFi Scoring</label>
@@ -2409,10 +2454,10 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
 
       <!-- FIBER TEAM TICKET -->
       <div class="dash-subtab" id="dashsub-fiber" style="display:none">
-      <div class="form-card">
+      <div class="form-card fb-form fb-collapsed">
         <div class="form-grid">
           <div class="fg fg-full">
-            <label><i class="fas fa-paste"></i>Paste Ticket Data (auto-fill)</label>
+            <label class="fb-toggle" role="button" tabindex="0" aria-expanded="false" onclick="toggleFbForm()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleFbForm();}"><span><i class="fas fa-paste"></i>Paste Ticket Data (auto-fill)</span><span class="fb-chev"><i class="fas fa-chevron-down"></i></span></label>
             <textarea id="ft-pastebox" placeholder="" rows="3" oninput="autoFillFiberTicket()"></textarea>
           </div>
           <div class="fg"><label><i class="fas fa-hashtag"></i>Ticket ID</label>
@@ -2455,37 +2500,7 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
           <button class="btn-submit" onclick="submitFiberTeamTicket()"><i class="fas fa-paper-plane"></i> Submit Assigned Ticket</button>
         </div>
       </div>
-      </div>
-      <div class="dash-subtab" id="dashsub-walog" style="display:none">
-      <div class="form-card" style="padding:8px 12px;margin-bottom:6px">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <div class="page-ttl" style="margin:0;font-size:.85rem;white-space:nowrap;margin-right:4px"><i class="fab fa-whatsapp" style="color:#25d366"></i> WhatsApp Logs</div>
-          <input type="text" id="wal-search" placeholder="Search Ticket / Client / Technician..." oninput="renderWaLogs()" style="flex:1;min-width:160px;height:30px;font-size:.74rem;padding:4px 9px;border:1.5px solid var(--border);border-radius:8px;font-family:'Exo 2',sans-serif;outline:none;text-align:left">
-          <select id="wal-tech" onchange="renderWaLogs()" style="width:130px;height:30px;font-size:.74rem;padding:4px 9px;border:1.5px solid var(--border);border-radius:8px;font-family:'Exo 2',sans-serif;outline:none;text-align:left"><option value="">All Technicians</option></select>
-          <input type="date" id="wal-date" onchange="renderWaLogs()" style="width:125px;height:30px;font-size:.74rem;padding:4px 9px;border:1.5px solid var(--border);border-radius:8px;font-family:'Exo 2',sans-serif;outline:none;text-align:left">
-          <button class="admin-edit-only" onclick="clearAllWaLogs()" title="Clear All Logs" style="background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;border:none;height:30px;padding:0 12px;border-radius:8px;font-size:.7rem;font-weight:800;cursor:pointer;display:flex;align-items:center;gap:6px;font-family:'Exo 2',sans-serif;white-space:nowrap"><i class="fas fa-trash"></i> Clear All</button>
-        </div>
-      </div>
-      <div class="tbl-card" style="flex:1;display:flex;flex-direction:column;min-height:0">
-        <div class="tbl-top"><span class="tbl-title"><i class="fas fa-list-ul"></i>Message History</span><span class="tbl-badge" id="wal-cnt">0 logs</span></div>
-        <div class="tbl-wrap" style="flex:1;overflow:auto"><table class="um-table">
-          <thead><tr><th>#</th><th class="wal-dt-th">Date &amp; Time</th><th>Ticket ID</th><th class="wal-client-th">Client ID &amp; Name</th><th>Technician</th><th>Assigned By</th><th>Actions</th></tr></thead>
-          <tbody id="wal-tbody"></tbody>
-        </table></div>
-      </div>
-      <div id="wal-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:5000;align-items:center;justify-content:center;backdrop-filter:blur(4px)" onclick="if(event.target===this)closeWaMsg()">
-        <div style="background:#fff;border-radius:18px;padding:24px 26px;width:100%;max-width:440px;box-shadow:0 24px 60px rgba(0,0,0,.3)">
-          <div style="font-family:'Exo 2',sans-serif;font-size:1rem;font-weight:900;color:var(--navy);margin-bottom:12px;display:flex;align-items:center;gap:8px"><i class="fab fa-whatsapp" style="color:#25d366"></i> Message Sent</div>
-          <div id="wal-modal-meta" style="font-size:.72rem;color:var(--muted);font-family:'Exo 2',sans-serif;margin-bottom:10px"></div>
-          <pre id="wal-modal-body" style="background:#e7fbe9;border:1.5px solid #b7e8bd;border-radius:12px;padding:14px;font-size:.8rem;white-space:pre-wrap;word-break:break-word;font-family:'Exo 2',sans-serif;margin:0;max-height:55vh;overflow:auto"></pre>
-          <button onclick="closeWaMsg()" style="margin-top:14px;width:100%;padding:10px;border:1.5px solid var(--border);border-radius:9px;background:#f0f8ff;color:var(--blue);font-weight:800;font-size:.76rem;cursor:pointer;font-family:'Exo 2',sans-serif">Close</button>
-        </div>
-      </div>
-      </div>
-    </div>
-
-    <!-- RUNNING TASK DASHBOARD -->
-    <div class="page" id="page-runningtask">
+      <div id="page-runningtask" class="rt-embedded" style="display:flex;flex-direction:column;margin-top:12px">
       <div class="form-card" style="padding:14px 18px;margin-bottom:12px">
         <div class="page-header" style="margin-bottom:0">
           <div class="page-ttl"><i class="fas fa-tasks"></i>Running Task</div>
@@ -2557,6 +2572,34 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
 </tr></thead>
           <tbody id="rt-done-tbody"></tbody>
         </table></div>
+      </div>
+      </div>
+      </div>
+      <div class="dash-subtab" id="dashsub-walog" style="display:none">
+      <div class="form-card" style="padding:8px 12px;margin-bottom:6px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="page-ttl" style="margin:0;font-size:.85rem;white-space:nowrap;margin-right:4px"><i class="fab fa-whatsapp" style="color:#25d366"></i> WhatsApp Logs</div>
+          <input type="text" id="wal-search" placeholder="Search Ticket / Client / Technician..." oninput="renderWaLogs()" style="flex:1;min-width:160px;height:30px;font-size:.74rem;padding:4px 9px;border:1.5px solid var(--border);border-radius:8px;font-family:'Exo 2',sans-serif;outline:none;text-align:left">
+          <select id="wal-tech" onchange="renderWaLogs()" style="width:130px;height:30px;font-size:.74rem;padding:4px 9px;border:1.5px solid var(--border);border-radius:8px;font-family:'Exo 2',sans-serif;outline:none;text-align:left"><option value="">All Technicians</option></select>
+          <input type="date" id="wal-date" onchange="renderWaLogs()" style="width:125px;height:30px;font-size:.74rem;padding:4px 9px;border:1.5px solid var(--border);border-radius:8px;font-family:'Exo 2',sans-serif;outline:none;text-align:left">
+          <button class="admin-edit-only" onclick="clearAllWaLogs()" title="Clear All Logs" style="background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;border:none;height:30px;padding:0 12px;border-radius:8px;font-size:.7rem;font-weight:800;cursor:pointer;display:flex;align-items:center;gap:6px;font-family:'Exo 2',sans-serif;white-space:nowrap"><i class="fas fa-trash"></i> Clear All</button>
+        </div>
+      </div>
+      <div class="tbl-card" style="flex:1;display:flex;flex-direction:column;min-height:0">
+        <div class="tbl-top"><span class="tbl-title"><i class="fas fa-list-ul"></i>Message History</span><span class="tbl-badge" id="wal-cnt">0 logs</span></div>
+        <div class="tbl-wrap" style="flex:1;overflow:auto"><table class="um-table">
+          <thead><tr><th>#</th><th class="wal-dt-th">Date &amp; Time</th><th>Ticket ID</th><th class="wal-client-th">Client ID &amp; Name</th><th>Technician</th><th>Assigned By</th><th>Actions</th></tr></thead>
+          <tbody id="wal-tbody"></tbody>
+        </table></div>
+      </div>
+      <div id="wal-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:5000;align-items:center;justify-content:center;backdrop-filter:blur(4px)" onclick="if(event.target===this)closeWaMsg()">
+        <div style="background:#fff;border-radius:18px;padding:24px 26px;width:100%;max-width:440px;box-shadow:0 24px 60px rgba(0,0,0,.3)">
+          <div style="font-family:'Exo 2',sans-serif;font-size:1rem;font-weight:900;color:var(--navy);margin-bottom:12px;display:flex;align-items:center;gap:8px"><i class="fab fa-whatsapp" style="color:#25d366"></i> Message Sent</div>
+          <div id="wal-modal-meta" style="font-size:.72rem;color:var(--muted);font-family:'Exo 2',sans-serif;margin-bottom:10px"></div>
+          <pre id="wal-modal-body" style="background:#e7fbe9;border:1.5px solid #b7e8bd;border-radius:12px;padding:14px;font-size:.8rem;white-space:pre-wrap;word-break:break-word;font-family:'Exo 2',sans-serif;margin:0;max-height:55vh;overflow:auto"></pre>
+          <button onclick="closeWaMsg()" style="margin-top:14px;width:100%;padding:10px;border:1.5px solid var(--border);border-radius:9px;background:#f0f8ff;color:var(--blue);font-weight:800;font-size:.76rem;cursor:pointer;font-family:'Exo 2',sans-serif">Close</button>
+        </div>
+      </div>
       </div>
     </div>
 
@@ -2783,6 +2826,70 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
         <div class="tbl-wrap"><table>
           <thead><tr><th>#</th><th>Date</th><th>Ticket ID</th><th>Category</th><th>Engineer</th><th>Team</th><th>WiFi</th><th></th></tr></thead>
           <tbody id="wf-tbody"></tbody>
+        </table></div>
+      </div>
+    </div>
+
+    <!-- CHANGE REQUEST -->
+    <div class="page" id="page-cr">
+      <div class="dash-tabs">
+        <button type="button" class="dash-tab-btn" onclick="goDashTab('daily')"><i class="fas fa-ticket-alt"></i> Engineer Task</button>
+        <button type="button" class="dash-tab-btn tab-fiber-btn" id="crtab-fiber-btn" style="display:none" onclick="goDashTab('fiber')"><i class="fas fa-network-wired"></i> BackOffice support <span class="cr-tab-count tab-rt-count" style="display:none">0</span></button>
+        <button type="button" class="dash-tab-btn active tab-cr-btn" id="crtab-cr-btn" style="display:none" onclick="openCRTab()"><i class="fas fa-right-left"></i> ChangeRequest <span id="crtab-cr-count" class="cr-tab-count" style="display:none">0</span></button>
+        <button type="button" class="dash-tab-btn tab-walog-btn" id="crtab-walog-btn" style="display:none" onclick="goDashTab('walog')"><i class="fab fa-whatsapp"></i> WhatsApp Log</button>
+      </div>
+      <div class="form-card cr-form cr-collapsed">
+        <div class="cr-warn" id="cr-warn" style="display:none"><i class="fas fa-triangle-exclamation"></i> Cannot read Change Request data from Firebase. Please check the Realtime Database rules for "changeRequests".</div>
+        <div class="form-grid">
+          <div class="fg fg-full">
+            <label class="cr-toggle" role="button" tabindex="0" aria-expanded="false" onclick="toggleCRForm()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleCRForm();}"><span><i class="fas fa-paste"></i>Paste Change Request Data (auto-fill)</span><span class="cr-chev"><i class="fas fa-chevron-down"></i></span></label>
+            <textarea id="cr-pastebox" rows="2" placeholder="Copy one or many CR rows and paste here - every CR becomes its own entry" oninput="autoFillCR()"></textarea>
+            <div class="cr-hint" id="cr-hint"></div>
+          </div>
+        </div>
+        <div id="cr-bulk" style="display:none"></div>
+        <div class="cr-grid">
+          <div class="fg"><label><i class="fas fa-hashtag"></i>Ticket ID</label><input type="text" id="cr-ticket" autocomplete="off"></div>
+          <div class="fg cr-span2"><label><i class="fas fa-id-badge"></i>Client Name</label><input type="text" id="cr-client" autocomplete="off"></div>
+          <div class="fg"><label><i class="fas fa-tags"></i>Request Type</label><input type="text" id="cr-type" autocomplete="off"></div>
+          <div class="fg"><label><i class="fas fa-map"></i>Area</label><input type="text" id="cr-area" autocomplete="off"></div>
+          <div class="fg"><label><i class="fas fa-phone"></i>Contact Number</label><input type="text" id="cr-contact" autocomplete="off" placeholder="01XXXXXXXXX"></div>
+          <div class="fg cr-span2 cr-address"><label><i class="fas fa-map-marker-alt"></i>Address (type manually)</label><input type="text" id="cr-address" autocomplete="off" placeholder="Enter client address" onkeydown="if(event.key==='Enter')submitCR()"></div>
+        </div>
+        <div class="submit-row" style="justify-content:flex-end;gap:10px">
+          <button type="button" class="btn-modal-cancel cr-cancel" id="cr-cancel" style="display:none" onclick="resetCRForm()"><i class="fas fa-times"></i> Cancel Edit</button>
+          <button type="button" class="cr-clear" id="cr-clear" onclick="resetCRForm()"><i class="fas fa-eraser"></i> Clear</button>
+          <button type="button" class="btn-submit" id="cr-submit" onclick="submitCR()"><i class="fas fa-paper-plane"></i> Save Change Request</button>
+        </div>
+      </div>
+
+      <div class="tbl-card cr-card">
+        <div class="tbl-top">
+          <span class="tbl-title"><i class="fas fa-right-left"></i>Open Change Requests</span>
+          <span class="cr-top-right">
+            <input type="text" id="cr-search" placeholder="Search..." oninput="renderCR()">
+            <span class="tbl-badge" id="cr-open-cnt">0 open</span>
+          </span>
+        </div>
+        <div class="tbl-wrap"><table class="cr-table">
+          <thead><tr><th>#</th><th>Ticket ID</th><th>Client</th><th>Area &amp; Address</th><th>Engineer / Technician</th><th>Action</th></tr></thead>
+          <tbody id="cr-open-tbody"></tbody>
+        </table></div>
+      </div>
+
+      <div class="tbl-card cr-card">
+        <div class="tbl-top">
+          <span class="tbl-title" id="cr-done-title"><i class="fas fa-check-circle"></i>Completed Today</span>
+          <span class="cr-top-dates">
+            <span class="cr-dl">From</span><input type="date" id="cr-done-from" onchange="setCrDoneRange('from',this.value)" style="height:26px;font-size:.72rem;font-weight:800;padding:2px 6px;border:1.5px solid var(--border);border-radius:7px;font-family:'Exo 2',sans-serif;color:var(--navy);outline:none">
+            <span class="cr-dl">To</span><input type="date" id="cr-done-to" onchange="setCrDoneRange('to',this.value)" style="height:26px;font-size:.72rem;font-weight:800;padding:2px 6px;border:1.5px solid var(--border);border-radius:7px;font-family:'Exo 2',sans-serif;color:var(--navy);outline:none">
+            <button type="button" onclick="window.crDoneFrom='';window.crDoneTo='';renderCR()" title="Back to today" style="height:26px;padding:0 10px;border:none;border-radius:7px;background:linear-gradient(135deg,#16a34a,#22c55e);color:#fff;font-size:.68rem;font-weight:800;cursor:pointer;font-family:'Exo 2',sans-serif">Today</button>
+            <span class="tbl-badge cr-done-badge" id="cr-done-cnt">0 done</span>
+          </span>
+        </div>
+        <div class="tbl-wrap cr-done-wrap"><table class="cr-table">
+          <thead><tr><th>#</th><th>Ticket ID</th><th>Client</th><th>Area &amp; Address</th><th>Engineer / Technician</th><th>Done</th></tr></thead>
+          <tbody id="cr-done-tbody"></tbody>
         </table></div>
       </div>
     </div>
@@ -3381,6 +3488,10 @@ function canViewAdminPanel() {
   // only Admin (admin/ahsan) and Tamim, Rupchan, Amit can see these three things.
   // All other users (Nazrul, Maruf, Sayed, Arifuzzaman, Basudeb, Abu Sayed, test id etc) will not see them.
 const RUNNING_TASK_ALLOWED_USERS = ['tamim','amit','basudeb','test2'];  // + Admin role (admin/ahsan) — nobody else
+// Change Request: only Admin (admin/ahsan) and CS-group engineers
+function canAccessCR() {
+  return !!currentUser && (isFullAdmin() || isCSEngineerUser());
+}
 // CS-group engineers (real engineer accounts, not admin/test) can also open Running Task so they can edit their entries
 function isCSEngineerUser() {
   if (!currentUser || ENGINEER_DROPDOWN_EXCLUDE.includes(currentUser.username)) return false;
@@ -3531,6 +3642,7 @@ if (zoneBadge) {
   const techReportBtn = document.getElementById('tr-tab-tech');
   if (navRunningItem) navRunningItem.style.display = canRT ? '' : 'none';
   if (fiberDashBtn) fiberDashBtn.style.display = canRT ? '' : 'none';
+  if (typeof crApplyAccess === 'function') crApplyAccess();
   if (techReportBtn) techReportBtn.style.display = canRT ? '' : 'none';
   if (canRT) {
     // Admin/Ahsan/Rupchan/Amit/Tamim all default to the Daily Ticket Entry tab
@@ -3994,7 +4106,7 @@ let tickets = [];
 const titles = {
   maindash:'Dashboard', dashboard:'Ticket Entry', runningtask:'Running Task', mytask:'My Task', taskreport:'Task Report', inventory:'Inventory Report',
   alltask:'All Completed Tasks', devices:'Used Devices', wifi:'WiFi Scoring',
-  users:'User Management', import:'Import Data', leave:'Leave Status'
+  users:'User Management', import:'Import Data', leave:'Leave Status', cr:'Change Request'
 };
 
 function pad(n){return String(n).padStart(2,'0')}
@@ -4117,6 +4229,8 @@ function showPage(pg,el){
   if(pg==='leave' && !canViewAdminPanel()) return;
   // Guard: only Admin/Tamim/Rupchan/Amit can view the Running Task page
   if(pg==='runningtask' && !canSeeRunningTask()) return;
+  if(pg==='runningtask'){ showPage('dashboard', el); switchDashTab('fiber'); return; }
+  if(pg==='cr' && !canAccessCR()) return;
   if(pg==='mytask' && !canSeeMyTask()) return;
   { const _cur=document.querySelector('.page.active');
     if(pg==='inventory' && _cur && _cur.id!=='page-inventory') window._invPrevPage=_cur.id.replace('page-',''); }
@@ -4151,6 +4265,7 @@ function showPage(pg,el){
     if(pg==='alltask')renderAll();
     if(pg==='devices')renderDevices();
     if(pg==='wifi')renderWifi();
+    if(pg==='cr' && typeof renderCR==='function')renderCR();
     if(pg==='leave'){
       renderLeavePage();
     }
@@ -4735,7 +4850,7 @@ function switchDashTab(tab){
     if(pe) pe.style.display = (k===tab) ? '' : 'none';
     if(be) be.classList.toggle('active', k===tab);
   });
-  if(tab==='fiber') autoSetFiberEngineer();
+  if(tab==='fiber'){ autoSetFiberEngineer(); if(typeof renderFiberTeamTickets==='function') renderFiberTeamTickets(); }
   if(tab==='walog') renderWaLogs();
 }
 // Show the "WhatsApp Log" tab only to Full Admin (admin / ahsan)
@@ -5444,11 +5559,10 @@ function renderFiberTeamTickets(){
   const activeCount = activeList.length;
 
   // Sidebar badge count (active tasks only, excluding done)
-  const badge = document.getElementById('nav-running-count');
-  if(badge){
+  document.querySelectorAll('.tab-rt-count').forEach(badge => {
     if(activeCount > 0){ badge.style.display='inline-flex'; badge.textContent = activeCount; }
     else { badge.style.display='none'; }
-  }
+  });
 
   const cntEl = document.getElementById('rt-cnt');
   if(cntEl) cntEl.textContent = activeCount + ' running';
@@ -5592,11 +5706,11 @@ async function saveFiberAssignEdit(){
   const newCode = document.getElementById('fa-ccode').value.trim();
   const newName = document.getElementById('fa-cname').value.trim();
   const newContact = document.getElementById('fa-contact').value.trim() || 'N/A';
-  const newArea = normalizeAreaName(document.getElementById('fa-area').value);
+  const newArea = (tChk && tChk.crKey) ? document.getElementById('fa-area').value.trim() : normalizeAreaName(document.getElementById('fa-area').value);
   document.getElementById('fa-area').value = newArea;
   const newAddress = document.getElementById('fa-address').value.trim();
 
-  if(!newTki || !newCode || !newArea || !newAddress){
+  if(!newTki || (!newCode && !(tChk && tChk.crKey)) || !newArea || !newAddress){
     errEl.textContent = 'Ticket ID, Client Code, Area and Address are required.';
     errEl.classList.add('show');
     return;
@@ -5630,6 +5744,8 @@ async function saveFiberAssignEdit(){
       clientCodeName: [newCode, newName].filter(Boolean).join(' - '),
       person: newTech, assignedBy: newEng
     });
+
+    if(typeof crSyncFromRunning==='function') await crSyncFromRunning(t, { tki: newTki, clientName: newName, area: newArea, address: newAddress });
 
     toast('✅ Running Task updated successfully!');
     closeFiberAssignEdit();
@@ -5801,7 +5917,11 @@ function markFiberTaskDone(firebaseKey){
   const navDash = document.querySelector('.nav-item[onclick^="showPage(\'dashboard\'"]');
   showPage('dashboard', navDash);
   switchDashTab('daily');
-  toast('ℹ️ Ticket ID & Remarks filled in — please submit with the remaining details!');
+  try{ crSyncMacField(); }catch(e){}
+  if(typeof crNeedsOnuMac==='function' && crNeedsOnuMac(t)){
+    toast('ℹ️ Terminate / Temporary Stop: please enter the collected ONU MAC-Address before submitting!');
+    setTimeout(() => { const m = document.getElementById('f-mac'); if(m) m.focus({preventScroll:true}); }, 400);
+  } else toast('ℹ️ Ticket ID & Remarks filled in — please submit with the remaining details!');
 }
 
 async function submitTicket(){
@@ -5816,6 +5936,24 @@ async function submitTicket(){
   // Duplicate check
   const ticketListCheck = rawTicket.split(/[\s,]+/).map(t=>t.trim()).filter(t=>t.length>0);
   const remarks = document.getElementById('f-remarks').value.trim();
+  let macVal = document.getElementById('f-mac').value.trim();
+  if(window._fiberDonePendingKey && typeof crNeedsOnuMac==='function'){
+    const prow = (window.fiberTeamTickets||[]).find(x => x.firebaseKey === window._fiberDonePendingKey);
+    if(prow && crNeedsOnuMac(prow) && ticketListCheck.some(t => crUp(t) === crUp(prow.tki))){
+      const ncBox = document.getElementById('f-mac-nc'), notCollected = !!(ncBox && ncBox.checked);
+      let problem = '';
+      if(!macVal) problem = notCollected ? '⚠ ONU not collected — please write a minimum update (field cannot be empty)!' : '⚠ Collected ONU MAC-Address is required — or tick "ONU not collected" and write an update!';
+      else if(notCollected && macVal.length < 5) problem = '⚠ Update is too short — please write at least 5 characters!';
+      if(problem){
+        toast(problem);
+        const mEl = document.getElementById('f-mac'); mEl.focus();
+        mEl.style.border = '2px solid #dc2626'; mEl.style.background = '#fff5f5';
+        setTimeout(() => { mEl.style.border = ''; mEl.style.background = ''; }, 3000);
+        return;
+      }
+      if(notCollected) macVal = 'NOT COLLECTED - ' + macVal;
+    }
+  }
   for(let ti of ticketListCheck){
     const existing = tickets.find(t => t.ticket === ti);
     if(existing){
@@ -5858,7 +5996,7 @@ async function submitTicket(){
       date:d,ticket:ti,cat,tt,tm,eng,
       tech:document.getElementById('f-tech').value,
       bnoc:document.getElementById('f-bnoc').value,
-      mac:document.getElementById('f-mac').value.trim(),
+      mac:macVal,
       wifi:document.getElementById('f-wifi').value,
       remarks:document.getElementById('f-remarks').value.trim(),
       submittedBy: currentUser ? currentUser.username : 'unknown'
@@ -5878,17 +6016,19 @@ async function submitTicket(){
 
     // If arriving here by pressing "Done" from Fiber Team Ticket, only after a successful submit
     // will that ticket be removed from Running Task Dashboard
-    if(window._fiberDonePendingKey){
+    if(window._fiberDonePendingKey && (typeof crPendingMatches!=='function' || crPendingMatches(ticketList))){
       const doneKey = window._fiberDonePendingKey;
       window._fiberDonePendingKey = null;
       const doneFiberTicket = (window.fiberTeamTickets||[]).find(x=>x.firebaseKey===doneKey);
       const ok2 = await window._fbMarkFiberDone(doneKey);
+      if(ok2 && doneFiberTicket && typeof crOnRunningDone==='function') await crOnRunningDone(doneFiberTicket, remarks, macVal);
       // Also mark the same ticket as Done in the Technician Dashboard (Ongoing Tasks -> Completed)
       if(ok2 && doneFiberTicket && doneFiberTicket.tki){ markTechnicianDashboardTaskDone(doneFiberTicket.tki); }
       if(ok2) toast('✅ Running Task completed & moved to All Completed Tasks! (will remain visible in Running Task until midnight)');
     }
   }
 
+  try{ crSyncMacField(); }catch(e){}
   if(failCount===0){
     toast(`✅ ${successCount} ticket(s) saved successfully!`);
   } else if(successCount===0){
@@ -8032,9 +8172,9 @@ setInterval(function(){ window.location.reload(); }, 60 * 60 * 1000);
 // The actual value (yyyy-mm-dd) stays unchanged, so the rest of the JS logic works correctly
 document.addEventListener('DOMContentLoaded', function(){
   if (typeof flatpickr === 'undefined') return;
-  var ids = ['te-date','db-df','db-dt','f-date','mt-date','tr-df','tr-dt','at-date-from','at-date-to','dr-df','dr-dt','rt-done-from','rt-done-to'];
+  var ids = ['te-date','db-df','db-dt','f-date','mt-date','tr-df','tr-dt','at-date-from','at-date-to','dr-df','dr-dt','rt-done-from','rt-done-to','cr-done-from','cr-done-to'];
   // To show a dd/mm/yyyy placeholder in the From/To boxes of "All Completed Tasks"
-  var ddmmyyyyPlaceholderIds = ['db-df','db-dt','at-date-from','at-date-to','dr-df','dr-dt','rt-done-from','rt-done-to'];
+  var ddmmyyyyPlaceholderIds = ['db-df','db-dt','at-date-from','at-date-to','dr-df','dr-dt','rt-done-from','rt-done-to','cr-done-from','cr-done-to'];
   ids.forEach(function(id){
     var el = document.getElementById(id);
     if(!el) return;
@@ -8061,7 +8201,7 @@ document.addEventListener('DOMContentLoaded', function(){
       if (ddmmyyyyPlaceholderIds.indexOf(id) !== -1) {
         fp.altInput.placeholder = 'dd/mm/yyyy';
       }
-      if (id === 'rt-done-from' || id === 'rt-done-to') {
+      if (id === 'rt-done-from' || id === 'rt-done-to' || id === 'cr-done-from' || id === 'cr-done-to') {
         fp.altInput.style.width = '96px';
         fp.altInput.style.textAlign = 'center';
       }
@@ -8087,6 +8227,7 @@ document.addEventListener('DOMContentLoaded', function(){
     var el = document.getElementById(id);
     if(!el) return;
     el.addEventListener('input', function(){
+      if(el.dataset.freeText === '1') return;
       var cursorAtEnd = (el.selectionEnd === el.value.length);
       var cleaned = cleanMac(el.value);
       if(el.value !== cleaned){
@@ -8097,12 +8238,882 @@ document.addEventListener('DOMContentLoaded', function(){
       }
     });
     el.addEventListener('blur', function(){
+      if(el.dataset.freeText === '1') return;
       el.value = cleanMac(el.value);
     });
   }
   ['f-mac','te-mac'].forEach(attachMacAutoFormat);
 });
 </script>
+<style id="cr-styles">
+.ic-cr{background:linear-gradient(145deg,#fb923c,#ea580c);box-shadow:0 3px 10px rgba(251,146,60,.55);}
+.sidebar.collapsed #nav-cr-count{display:none !important;}
+@media (max-width:900px){.sidebar.collapsed #nav-cr-count{display:revert !important;}}
+#page-cr{gap:10px}
+#cr-modal select{width:100%;height:38px;padding:7px 12px;border:1.5px solid var(--border);border-radius:9px;font-family:'Exo 2',sans-serif;font-size:.84rem;font-weight:700;color:var(--navy);background:var(--lighter);outline:none}
+#cr-modal select:focus{border-color:var(--accent);background:#fff}
+#page-cr .cr-form{padding:12px 18px !important;margin:2px 0 0 !important}
+#page-cr .cr-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 14px;margin-top:10px}
+#page-cr .cr-span2{grid-column:span 2}
+#page-cr .cr-na{color:var(--muted)}
+#page-cr .cr-span3{grid-column:span 3}
+@media (max-width:900px){#page-cr .cr-span3{grid-column:1/-1}}
+#page-cr .cr-full{grid-column:1/-1}
+#page-cr .fg input,#page-cr .fg textarea{background-color:#fff}
+#page-cr .cr-address input{border-color:#f59e0b;background-color:#fffbeb}
+#page-cr .cr-hint{font-size:.72rem;font-weight:700;color:#b45309;font-family:'Exo 2',sans-serif}
+#page-cr .cr-hint:empty{display:none}
+#page-cr .cr-hint.ok{color:#15803d}
+#page-cr .cr-warn{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:9px;padding:8px 12px;margin:6px 0 10px;font-size:.78rem;font-weight:700;font-family:'Exo 2',sans-serif}
+#page-cr .cr-clear,#page-cr .cr-cancel{flex:none;border:1.5px solid var(--border);background:#fff;color:var(--navy);border-radius:9px;padding:9px 16px;font-family:'Exo 2',sans-serif;font-size:.75rem;font-weight:800;cursor:pointer}
+#page-cr .cr-card{flex:none;border-radius:14px}
+#page-cr .tbl-top{padding:8px 14px}
+#page-cr .cr-top-right{display:inline-flex;align-items:center;gap:8px}
+#page-cr #cr-search{height:28px;width:180px;max-width:42vw;border:1.5px solid var(--border);border-radius:8px;padding:3px 9px;font-size:.76rem;font-family:'Exo 2',sans-serif;outline:none}
+#page-cr .cr-done-badge{background:#e8f8ee !important;color:#15803d !important}
+#page-cr .cr-done-wrap{max-height:420px;overflow:auto}
+#page-cr .cr-table{width:100%;border-collapse:collapse;min-width:880px}
+#page-cr .cr-table th{position:sticky;top:0;z-index:1;background:#14265e;color:#dbe6ff;text-shadow:none;font-family:'Exo 2',sans-serif;font-size:.62rem;font-weight:700;letter-spacing:.6px;text-transform:uppercase;padding:9px 6px;text-align:center;border:none}
+#page-cr .cr-table td{padding:8px 6px;border:none;border-bottom:1px solid #eef2f8;font-family:'Exo 2',sans-serif;font-size:.74rem;font-weight:600;color:#1e293b;text-align:center;vertical-align:middle;white-space:normal !important;overflow-wrap:break-word}
+#page-cr .cr-table td.cr-left{text-align:left}
+#page-cr .cr-main{font-weight:800}
+#page-cr .cr-sub{display:block;font-size:.68rem;font-weight:600;color:#64748b;margin-top:2px}
+#page-cr .cr-id{display:inline-block;white-space:nowrap;font-weight:800;color:var(--blue)}
+#page-cr .cr-chip{display:inline-block;margin-top:3px;border-radius:999px;padding:2px 9px;font-size:.62rem;font-weight:800;border:1px solid}
+#page-cr .cr-chip.pending{background:#fef3c7;color:#92400e;border-color:#fcd34d}
+#page-cr .cr-chip.assigned{background:#e0edff;color:#1d4ed8;border-color:#bfd6ff}
+#page-cr .cr-chip.done{background:#d1fae5;color:#065f46;border-color:#6ee7b7}
+#page-cr .cr-actions{min-width:150px}
+#page-cr .cr-actions .cr-btn{margin-bottom:3px}
+#page-cr .cr-btn{border:none;border-radius:999px;padding:5px 12px;margin:0 2px;color:#fff;font-family:'Exo 2',sans-serif;font-size:.66rem;font-weight:800;cursor:pointer}
+#page-cr .cr-btn.assign{background:linear-gradient(135deg,#4a78c9,#2196f3)}
+#page-cr .cr-btn.done{background:linear-gradient(135deg,#16a34a,#22c55e)}
+#page-cr .cr-empty{padding:22px;color:var(--muted);font-weight:700}
+#page-cr .cr-bulk-wrap{max-height:380px;overflow:auto;border:1.5px solid var(--border);border-radius:10px;margin-top:10px}
+#page-cr .cr-bulk-table{width:100%;border-collapse:collapse;min-width:900px}
+#page-cr .cr-bulk-table th{position:sticky;top:0;z-index:1;background:#14265e;color:#dbe6ff;font-family:'Exo 2',sans-serif;font-size:.62rem;font-weight:700;letter-spacing:.6px;text-transform:uppercase;padding:8px 6px;text-align:center}
+#page-cr .cr-bulk-table td{padding:6px;border-bottom:1px solid #eef2f8;font-family:'Exo 2',sans-serif;font-size:.74rem;font-weight:600;color:#1e293b;vertical-align:middle}
+#page-cr .cr-bulk-table input{width:100%;height:30px;padding:3px 8px;border:1.5px solid var(--border);border-radius:7px;font-family:'Exo 2',sans-serif;font-size:.74rem;font-weight:600;background:#fff;outline:none}
+#page-cr .cr-bulk-table input:focus{border-color:var(--accent)}
+#page-cr .cr-bulk-table input.cr-miss{border-color:#ef4444;background:#fef2f2}
+#page-cr .cr-bulk-table input.cr-addr{border-color:#f59e0b;background:#fffbeb}
+#page-cr .cr-bulk-table tr.cr-dup{opacity:.55}
+/* table layout: narrower Area & Address, wide Action column, visible column dividers */
+#page-cr .cr-table{table-layout:auto;min-width:900px}
+#page-cr .cr-table th:nth-child(1){width:1%}
+#page-cr .cr-table th:nth-child(2){width:1%;white-space:nowrap}
+#page-cr .cr-table th:nth-child(3){width:22%}
+#page-cr .cr-table th:nth-child(4){width:34%}
+#page-cr .cr-table th:nth-child(5){width:1%;white-space:nowrap}
+#page-cr .cr-table th:nth-child(6){width:1%}
+#page-cr .cr-table td:last-child{min-width:150px}
+#page-cr .cr-table th,#page-cr .cr-table td{border-right:1px solid #cfd9ea !important}
+#page-cr .cr-table th{border-right-color:rgba(255,255,255,.22) !important}
+#page-cr .cr-table th:last-child,#page-cr .cr-table td:last-child{border-right:none !important}
+#page-cr .cr-table td{border-bottom:1px solid #cfd9ea !important}
+#page-cr .cr-table td.cr-actions{white-space:nowrap !important;min-width:0}
+#page-cr .cr-table td.cr-actions .cr-btn,#page-cr .cr-table td.cr-actions button{vertical-align:middle;margin-bottom:0}
+.cr-tab-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#ef4444;color:#fff;font-size:.62rem;font-weight:800;line-height:1}
+#page-cr .cr-toggle{display:flex !important;align-items:center;justify-content:space-between;gap:10px;width:100%;cursor:pointer;user-select:none}
+#page-cr .cr-chev{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;border:1.5px solid var(--border);background:#fff;color:var(--accent);font-size:.7rem;transition:transform .75s cubic-bezier(.4,0,.2,1),background .2s}
+#page-cr .cr-toggle:hover .cr-chev{background:#eef4ff}
+#page-cr .cr-form:not(.cr-collapsed) .cr-chev{transform:rotate(180deg)}
+#page-cr .cr-form.cr-collapsed #cr-pastebox,#page-cr .cr-form.cr-collapsed .cr-hint,#page-cr .cr-form.cr-collapsed #cr-bulk,#page-cr .cr-form.cr-collapsed .cr-grid,#page-cr .cr-form.cr-collapsed .submit-row{display:none !important}
+#page-cr .cr-form.cr-collapsed{padding:12px 18px !important}
+#dashsub-fiber .fb-toggle{display:flex !important;align-items:center;justify-content:space-between;gap:10px;width:100%;cursor:pointer;user-select:none}
+#dashsub-fiber .fb-chev{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;border:1.5px solid var(--border);background:#fff;color:var(--accent);font-size:.7rem;transition:transform .75s cubic-bezier(.4,0,.2,1),background .2s}
+#dashsub-fiber .fb-toggle:hover .fb-chev{background:#eef4ff}
+#dashsub-fiber .fb-form:not(.fb-collapsed) .fb-chev{transform:rotate(180deg)}
+#dashsub-fiber .fb-form.fb-collapsed #ft-pastebox,#dashsub-fiber .fb-form.fb-collapsed .form-grid>:not(.fg-full),#dashsub-fiber .fb-form.fb-collapsed .submit-row{display:none !important}
+#dashsub-fiber .fb-form.fb-collapsed{padding:12px 16px 10px !important}
+/* BackOffice support form: compact layout when expanded */
+#dashsub-fiber .fb-form:not(.fb-collapsed){padding:12px 16px 10px !important}
+#dashsub-fiber .fb-form .form-grid{gap:8px 12px !important}
+#dashsub-fiber .fb-form .fg-row2,#dashsub-fiber .fb-form .fg-row4{display:contents !important}
+#dashsub-fiber .fb-form .fg{gap:3px !important}
+#dashsub-fiber .fb-form .fg label{font-size:.76rem !important;letter-spacing:.6px !important}
+#dashsub-fiber .fb-form .fg input:not([type=hidden]),#dashsub-fiber .fb-form .fg select,#dashsub-fiber .fb-form .tech-btn{height:36px !important;min-height:36px}
+#dashsub-fiber .fb-form .fg input:not([type=hidden]),#dashsub-fiber .fb-form .fg select{font-size:.92rem !important}
+#dashsub-fiber .fb-form .fg select{font-size:.88rem !important}
+#dashsub-fiber .fb-form .fg input::placeholder{font-size:.88rem}
+#dashsub-fiber .fb-form .tech-btn-row{gap:6px;width:100%}
+#dashsub-fiber .fb-form .tech-btn{font-size:.72rem !important;padding:0 2px !important}
+#dashsub-fiber .fb-form .fg input:not([type=hidden]),#dashsub-fiber .fb-form .fg select{padding-top:4px !important;padding-bottom:4px !important}
+#dashsub-fiber .fb-form #ft-pastebox{font-size:.74rem !important;line-height:1.35 !important;height:58px !important;min-height:58px !important;padding-top:6px !important;padding-bottom:6px !important}
+#page-cr #cr-pastebox{font-size:.74rem !important;line-height:1.35 !important;min-height:58px !important}
+#dashtab-fiber-btn,#crtab-fiber-btn,#dashtab-cr-btn,#crtab-cr-btn{user-select:none;-webkit-user-select:none}
+#dashsub-fiber .fb-form .submit-row{margin-top:8px !important}
+#dashsub-fiber .fb-form .btn-submit{height:34px !important;padding-top:0 !important;padding-bottom:0 !important}
+@media (min-width:901px){
+  /* row 1: Ticket ID | Client | Contact   row 2: Area | Address (2 cols)   row 3: Engineer | Technician (2 cols) */
+  #dashsub-fiber .fb-form .fg-row4 > div:nth-of-type(1){order:5}
+  #dashsub-fiber .fb-form .fg-row2 > div:nth-of-type(1){order:6;grid-column:span 2}
+  #dashsub-fiber .fb-form .fg-row4 > div:nth-of-type(2){order:7}
+  #dashsub-fiber .fb-form .fg-row4 > div:nth-of-type(3){order:8;grid-column:span 1}
+}
+/* ===== ChangeRequest tables: same look as Back Office Support Assign / Completed Today ===== */
+#page-cr .tbl-card.cr-card{padding:0 !important;overflow:hidden !important;border:none !important;border-radius:16px !important;background:#fff !important;box-shadow:0 8px 26px rgba(30,64,175,.13),0 1px 3px rgba(15,35,95,.08) !important;margin-top:12px !important}
+#page-cr .tbl-card.cr-card .tbl-wrap{margin:0 !important;padding:0 !important;border-radius:0}
+#page-cr .tbl-card.cr-card .tbl-top{padding:9px 16px !important;border:none !important;background:linear-gradient(100deg,#1e3a8a 0%,#2f5fd0 55%,#5b8def 100%) !important}
+#page-cr .tbl-card.cr-card:has(.cr-done-wrap) .tbl-top{background:linear-gradient(100deg,#065f46 0%,#059669 55%,#34d399 100%) !important}
+#page-cr .tbl-card.cr-card .tbl-title{color:#fff !important;font-size:.92rem !important;letter-spacing:.4px}
+#page-cr .tbl-card.cr-card .tbl-title i{width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;font-size:.72rem;background:rgba(255,255,255,.22) !important;color:#fff !important;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
+#page-cr .tbl-card.cr-card .tbl-badge{background:rgba(255,255,255,.95) !important;color:#1e3a8a !important;border:none !important;box-shadow:0 1px 4px rgba(0,0,0,.15);font-weight:800 !important;border-radius:999px !important}
+#page-cr .tbl-card.cr-card .tbl-badge.cr-done-badge{color:#047857 !important}
+#page-cr .tbl-card.cr-card .cr-table th{background:#eaf1ff !important;color:#1e3a8a !important;border-right:1px solid #d3e0fa !important;border-bottom:2px solid #c9dafb !important;box-shadow:none !important;font-size:.7rem !important;font-weight:800 !important;letter-spacing:.4px !important;padding:9px 8px !important;line-height:1.25}
+#page-cr .tbl-card.cr-card:has(.cr-done-wrap) .cr-table th{background:#e5f7ee !important;color:#166534 !important;border-bottom-color:#bfe8d0 !important}
+#page-cr .tbl-card.cr-card .cr-table td{border-right:1px solid #d3dcec !important;border-bottom:1px solid #dfe6f2 !important}
+#page-cr .tbl-card.cr-card:has(.cr-done-wrap) .cr-table th{border-right-color:#c4e6d3 !important}
+#page-cr .tbl-card.cr-card:has(.cr-done-wrap) .cr-table td{border-right-color:#bfdfcb !important;border-bottom-color:#cfe8d8 !important}
+#page-cr .tbl-card.cr-card .cr-table th:last-child,#page-cr .tbl-card.cr-card .cr-table td:last-child{border-right:none !important}
+#page-cr .tbl-card.cr-card .cr-top-dates{display:inline-flex;align-items:center;gap:6px}
+#page-cr .tbl-card.cr-card .cr-top-dates .cr-dl{font-size:.68rem;font-weight:800;color:#fff}
+#page-cr .tbl-card.cr-card .cr-table tbody tr{transition:filter .2s ease}
+#page-cr .tbl-card.cr-card .cr-table tbody tr:hover{filter:brightness(.975)}
+/* ===== Count badges: rectangle with slightly rounded corners, clearer numbers ===== */
+.cr-tab-count{min-width:22px !important;height:20px !important;padding:0 6px !important;border-radius:5px !important;background:#dc2626 !important;color:#fff !important;font-size:.76rem !important;font-weight:900 !important;line-height:1 !important;letter-spacing:.2px;text-shadow:none !important;border:1px solid rgba(255,255,255,.55);box-shadow:0 1px 3px rgba(127,29,29,.35);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
+.nav-count-badge{border-radius:4px !important;min-width:19px !important;height:18px !important;font-size:.7rem !important;font-weight:900 !important;color:#fff !important;text-shadow:none !important;-webkit-font-smoothing:antialiased}
+.nav-count-badge::before{border-radius:4px !important;background:#dc2626 !important}
+#dashsub-fiber .fb-form.is-closing .fb-chev,#page-cr .cr-form.is-closing .cr-chev{transform:rotate(0deg) !important}
+#ft-pastebox:focus,#cr-pastebox:focus{transform:none !important}
+#f-mac.mac-required{border-color:#f59e0b !important;background-color:#fffbeb !important}
+#f-mac.mac-required:placeholder-shown{border-color:#dc2626 !important;background-color:#fff5f5 !important}
+#page-cr .cr-bulk-rm{border:none;background:#fee2e2;color:#b91c1c;border-radius:50%;width:24px;height:24px;cursor:pointer;font-weight:800}
+@media (max-width:900px){#page-cr .cr-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){#page-cr .cr-grid{grid-template-columns:1fr}#page-cr .cr-span2{grid-column:auto}}
+</style>
+<script id="cr-script">
+// ===== CHANGE REQUEST: parse a pasted CR row, save it, assign it, mark it Done =====
+const CR_FIELDS = { ticket:'cr-ticket', clientName:'cr-client', reqType:'cr-type', area:'cr-area', contact:'cr-contact' };
+const CR_LABELS = { ticket:'Ticket ID', clientName:'Client Name', reqType:'Request Type', area:'Area', contact:'Contact Number' };
+let crEditKey = '';
+let crFilledTicket = '';
+
+// Columns, in order: SL, Ticket ID, Client Name, Request Type, Request Date, Schedule Date,
+// Created By, Duration, Department, BR No, (blank), Area
+function parseCRRow(raw){
+  const out = {}; Object.keys(CR_FIELDS).forEach(k => out[k] = '');
+  let text = String(raw||'').replace(/ /g,' ').trim();
+  const idRe = /(?:CR|L3)\s*-\s*\d{1,2}\s*[A-Za-z]{3}\s*\d{2}\s*-\s*\d+|TKI[A-Za-z0-9]+/gi;
+  const ids = [...text.matchAll(idRe)];
+  out.rows = ids.length;
+  if(!ids.length) return out;
+  out.ticket = ids[0][0].replace(/\s+/g,'');
+  // only the first row is used when several are pasted at once
+  let s = text.slice(ids[0].index + ids[0][0].length, ids[1] ? ids[1].index : text.length);
+  if(ids[1]) s = s.replace(/[\r\n]+\s*\d+\s*$/,'');
+  s = s.trim();
+  const hasTabs = s.includes('\t');
+  s = hasTabs ? s.replace(/[\r\n]+/g,' ') : s.replace(/[\r\n]+/g,'\t');
+  const cells = v => String(v||'').split('\t').map(c => c.replace(/\s+/g,' ').trim()).filter(Boolean);
+  const clean = v => String(v||'').replace(/\s+/g,' ').replace(/^[\s,]+|[\s,]+$/g,'');
+
+  const dates = [...s.matchAll(/\d{1,2}\/\d{1,2}\/\d{4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?\s*[AP]M)?/gi)].slice(0,2);
+  const head = cells(dates.length ? s.slice(0, dates[0].index) : s);
+  if(head.length > 1){
+    out.reqType = clean(head[head.length-1]);
+    out.clientName = clean(head.slice(0,-1).join(' '));
+  } else if(head.length === 1){
+    const m = head[0].match(/^(.+?)\s+((?:re-?location|shifting|re-?activation|(?:bandwidth|bw|package)\s*(?:up|down|change|shift)\w*|up-?gradation|down-?gradation)\b.*)$/i);
+    out.clientName = clean(m ? m[1] : head[0]);
+    out.reqType = m ? clean(m[2]) : '';
+  }
+  if(!dates.length) return out;
+  out.reqAt = clean(dates[0][0]);
+  out.schedAt = dates[1] ? clean(dates[1][0]) : '';
+  const lastDate = dates[dates.length-1];
+  const tail = s.slice(lastDate.index + lastDate[0].length);
+
+  const dur = tail.match(/(?<![\d.:\/])(?:\d+\.)?\d{1,2}:\d{2}:\d{2}(?![\d]|\s*[AP]M)/i);
+  let rest = tail;
+  if(dur){
+    out.duration = dur[0];
+    out.createdBy = clean(cells(tail.slice(0, dur.index)).join(' '));
+    rest = tail.slice(dur.index + dur[0].length);
+  }
+  const br = rest.match(/BR\s*-\s*\d+/i);
+  if(br){
+    out.brNo = br[0].replace(/\s+/g,'');
+    let before = cells(rest.slice(0, br.index));
+    if(!dur){ out.createdBy = clean(before[0]); before = before.slice(1); }
+    out.dept = clean(before.join(' '));
+    const after = cells(rest.slice(br.index + br[0].length));
+    out.area = clean(hasTabs ? after[after.length-1] : after.join(' '));
+  } else {
+    let c = cells(rest);
+    if(!dur){ out.createdBy = clean(c[0]); c = c.slice(1); }
+    out.dept = clean(c[0]);
+    // layout: Dept | Owner | Area | Count ("1," / "1,1,") | Service (P2M (Fiber)) | Contact | Address | ...
+    const ci = c.findIndex((x,i) => i >= 2 && /^(?:\d{1,2}\s*,\s*)*\d{1,2}\s*,?$/.test(x));
+    if(ci >= 2){
+      out.area = crDedupe(c[ci-1]);
+      let k = ci + 1;
+      if(c[k] && !crIsPhone(c[k]) && /fiber|p2m|p2p|radio|wifi|\(.*\)/i.test(c[k])) k++;
+      if(c[k] && crIsPhone(c[k])){ out.contact = crPhone(c[k]); k++; }
+      out.address = (c[k] && !/^Link3\b/i.test(c[k])) ? clean(c[k]) : '';
+    } else {
+      out.area = c.length > 1 ? clean(c[c.length-1]) : '';
+    }
+  }
+  return out;
+}
+
+function crEl(id){ return document.getElementById(id); }
+function crHint(msg, ok){ const h = crEl('cr-hint'); h.textContent = msg || ''; h.classList.toggle('ok', !!ok); }
+
+function crTicketNav(){ return document.querySelector('.nav-item[onclick^="showPage(\'dashboard\',"]'); }
+function crSyncTabs(){
+  const rt = canSeeRunningTask(), cr = canAccessCR(), wa = isFullAdmin();
+  document.querySelectorAll('.tab-fiber-btn').forEach(b => b.style.display = rt ? '' : 'none');
+  document.querySelectorAll('.tab-cr-btn').forEach(b => b.style.display = cr ? '' : 'none');
+  document.querySelectorAll('.tab-walog-btn').forEach(b => b.style.display = wa ? '' : 'none');
+}
+// Smooth open / close of the paste (entry) form.
+// Height + padding animate together, content stays visible while closing and fades while opening -> no jump.
+const FORM_ANIM_MS = 750;
+const FORM_EASE = 'cubic-bezier(.4,0,.2,1)';
+function animateFormCard(card, collapsedClass, willOpen){
+  const isCollapsed = card.classList.contains(collapsedClass);
+  if(willOpen !== isCollapsed) return;                 // already in the requested state
+  const setCollapsed = c => card.classList.toggle(collapsedClass, c);
+  if(!card.offsetParent){ setCollapsed(!willOpen); return; }
+  clearTimeout(card._animT);
+  (card._anims || []).forEach(a => { try{ a.cancel(); }catch(e){} });
+  card._anims = [];
+  const cs = () => getComputedStyle(card);
+  // current (possibly mid-animation) metrics
+  const h0 = card.getBoundingClientRect().height, pt0 = parseFloat(cs().paddingTop), pb0 = parseFloat(cs().paddingBottom);
+  card.classList.remove('is-closing');
+  card.style.transition = 'none';
+  ['height','padding-top','padding-bottom'].forEach(k => card.style.removeProperty(k));
+  card.style.boxSizing = '';
+  // target metrics (measure the end state, then put the DOM back for the animation)
+  setCollapsed(!willOpen);
+  const h1 = card.getBoundingClientRect().height, pt1 = parseFloat(cs().paddingTop), pb1 = parseFloat(cs().paddingBottom);
+  if(!willOpen) setCollapsed(false);                   // keep content visible while it shrinks
+  card.classList.toggle('is-closing', !willOpen);
+  card.style.boxSizing = 'border-box'; card.style.overflow = 'hidden';
+  card.style.setProperty('height', h0 + 'px');
+  card.style.setProperty('padding-top', pt0 + 'px', 'important');
+  card.style.setProperty('padding-bottom', pb0 + 'px', 'important');
+  void card.offsetHeight;
+  card.style.transition = ['height','padding-top','padding-bottom'].map(k => k + ' ' + FORM_ANIM_MS + 'ms ' + FORM_EASE).join(',');
+  card.style.setProperty('height', h1 + 'px');
+  card.style.setProperty('padding-top', pt1 + 'px', 'important');
+  card.style.setProperty('padding-bottom', pb1 + 'px', 'important');
+  // fade the form content
+  const parts = card.querySelectorAll('#ft-pastebox,#cr-pastebox,.form-grid .fg:not(.fg-full),.cr-grid,.cr-hint,#cr-bulk,.submit-row');
+  parts.forEach(el => {
+    try{
+      card._anims.push(willOpen
+        ? el.animate([{opacity:0},{opacity:0,offset:.25},{opacity:1}], {duration:FORM_ANIM_MS, easing:'ease-out'})
+        : el.animate([{opacity:1},{opacity:0}], {duration:FORM_ANIM_MS*0.6, easing:'ease-in', fill:'forwards'}));
+    }catch(e){}
+  });
+  card._animT = setTimeout(function(){
+    if(!willOpen) setCollapsed(true);
+    (card._anims || []).forEach(a => { try{ a.cancel(); }catch(e){} }); card._anims = [];
+    card.style.transition = '';
+    ['height','padding-top','padding-bottom'].forEach(k => card.style.removeProperty(k));
+    card.style.overflow = ''; card.style.boxSizing = '';
+    card.classList.remove('is-closing');
+  }, FORM_ANIM_MS + 40);
+}
+function toggleFbForm(){
+  const f = document.querySelector('#dashsub-fiber .fb-form'); if(!f) return;
+  const open = f.classList.contains('fb-collapsed');
+  animateFormCard(f, 'fb-collapsed', open);
+  const t = f.querySelector('.fb-toggle'); if(t) t.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if(open) setTimeout(() => { const pb = document.getElementById('ft-pastebox'); if(pb) pb.focus({preventScroll:true}); }, FORM_ANIM_MS + 60);
+}
+function openRTTab(){ if(!canSeeRunningTask()) return; goDashTab('fiber'); }
+// First click on the BackOffice support / ChangeRequest tab opens the page.
+// Clicking the same tab again while it is already open does NOT reload / transition the page:
+// it only toggles (open / close) the entry form.
+(function(){
+  document.addEventListener('click', function(e){
+    const btn = e.target.closest && e.target.closest('#dashtab-fiber-btn,#crtab-fiber-btn,#dashtab-cr-btn,#crtab-cr-btn');
+    if(!btn || !btn.classList.contains('active')) return;   // first click: normal page open
+    e.stopPropagation(); e.preventDefault();                 // block the tab's own onclick (no page transition)
+    if(/fiber/.test(btn.id)){
+      const f=document.querySelector('#dashsub-fiber .fb-form');
+      if(f) toggleFbForm();
+    } else {
+      const f=document.querySelector('#page-cr .cr-form');
+      if(f) crSetFormOpen(f.classList.contains('cr-collapsed'));
+    }
+  }, true);
+})();
+function crApplyAccess(){
+  const ok = canAccessCR();
+  crSyncTabs();
+  const pg = crEl('page-cr');
+  if(!ok && pg && pg.classList.contains('active')) goDashTab('daily');
+}
+function crSetFormOpen(open){
+  const f = document.querySelector('#page-cr .cr-form'); if(!f) return;
+  animateFormCard(f, 'cr-collapsed', open);
+  const t = f.querySelector('.cr-toggle'); if(t) t.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if(open) setTimeout(() => { const pb = crEl('cr-pastebox'); if(pb && !crEditKey) pb.focus({preventScroll:true}); }, FORM_ANIM_MS + 60);
+}
+function toggleCRForm(){
+  const f = document.querySelector('#page-cr .cr-form');
+  crSetFormOpen(f.classList.contains('cr-collapsed'));
+}
+function openCRTab(){ if(!canAccessCR()) return; showPage('cr', crTicketNav()); }
+function goDashTab(tab){ showPage('dashboard', crTicketNav()); switchDashTab(tab); }
+// oldest ticket first: date + serial number taken from the ticket id (CR-15Nov26-0202091)
+function crSortKey(t){
+  const m = String(t.ticket||'').match(/(\d{1,2})\s*([A-Za-z]{3})\s*(\d{2})\s*-\s*(\d+)/);
+  if(!m) return [t.id || 0, 0];
+  const mon = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(m[2].toLowerCase());
+  return [new Date(2000 + (+m[3]), mon < 0 ? 0 : mon, +m[1]).getTime(), +m[4]];
+}
+function crCompareOld(a, b){
+  const x = crSortKey(a), y = crSortKey(b);
+  return (x[0] - y[0]) || (x[1] - y[1]);
+}
+function crReqTs(str){
+  const m = String(str||'').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M))?/i);
+  if(!m) return 0;
+  let h = +(m[4]||0); const ap = (m[7]||'').toUpperCase();
+  if(ap === 'PM' && h < 12) h += 12; if(ap === 'AM' && h === 12) h = 0;
+  return new Date(+m[3], +m[2]-1, +m[1], h, +(m[5]||0), +(m[6]||0)).getTime();
+}
+const crIsCR = v => /^CR-/i.test(String(v||'').trim());
+let crImporting = false;
+const crJustSaved = new Map();   // ticket -> time saved; only guards against a double paste for a few seconds
+// Paste any number of CR rows: tickets already in Change Request are skipped, new ones are saved straight away
+async function crAutoImport(list){
+  if(!currentUser || !canAccessCR() || crImporting) return;
+  crImporting = true;
+  try{
+    const have = new Set((window.changeRequests||[]).map(x => String(x.ticket||'').toUpperCase()));
+    crJustSaved.forEach((ts,k) => { if(Date.now() - ts < 20000) have.add(k); else crJustSaved.delete(k); });
+    const fresh = list.filter(x => x.ticket && crIsCR(x.ticket) && !have.has(x.ticket.toUpperCase()));
+    const skipped = list.length - fresh.length;
+    if(!fresh.length){
+      crHint('Nothing new: all ' + list.length + ' ticket(s) are already in Change Request.', true);
+      toast('ℹ All ' + list.length + ' ticket(s) already exist - nothing added');
+      crEl('cr-pastebox').value = '';
+      return;
+    }
+    const base = Date.now();
+    let ok = 0, fail = 0, noAddr = 0;
+    for(let i = 0; i < fresh.length; i++){
+      const x = fresh[i];
+      if(!x.clientName){ fail++; continue; }
+      const data = { ticket:x.ticket, clientName:x.clientName, reqType:x.reqType||'', area:x.area||'', contact:x.contact||'',
+        address:x.address||'', reqAt:x.reqAt||'', reqTs:crReqTs(x.reqAt),
+        id: base + (fresh.length - i), status:'pending', submittedBy: currentUser.username, submittedByName: currentUser.name };
+      if(await window._fbPushCR(data)){ ok++; crJustSaved.set(x.ticket.toUpperCase(), Date.now()); if(!data.address) noAddr++; } else fail++;
+    }
+    const parts = [ok + ' new saved'];
+    if(skipped) parts.push(skipped + ' already existed (skipped)');
+    if(fail) parts.push(fail + ' failed');
+    if(noAddr) parts.push(noAddr + ' without Address - use the pen icon to add');
+    crHint(parts.join(', ') + '.', !fail);
+    toast((fail ? '⚠ ' : '✅ ') + parts.join(', '));
+    crEl('cr-pastebox').value = '';
+  } finally { crImporting = false; }
+}
+
+function crIsPhone(x){ x = String(x||''); return /^[\d\s,;+\-\/]+$/.test(x) && (x.match(/\d/g)||[]).length >= 8; }
+function crPhone(x){ return String(x||'').replace(/\s*[;,]\s*/g, ', ').replace(/^[\s,]+|[\s,]+$/g,'').trim(); }
+function crDedupe(x){
+  const seen = new Set(), out = [];
+  String(x||'').split(',').map(v => v.replace(/\s+/g,' ').trim()).filter(Boolean).forEach(v => { const k = v.toLowerCase(); if(!seen.has(k)){ seen.add(k); out.push(v); } });
+  return out.join(', ');
+}
+// Every row that starts with a CR- ticket id becomes its own item
+function crParseAll(raw){
+  const text = String(raw||'').replace(/\u00a0/g,' ');
+  const ids = [...text.matchAll(/CR\s*-\s*\d{1,2}\s*[A-Za-z]{3}\s*\d{2}\s*-\s*\d+/gi)];
+  const seen = new Set(), list = [];
+  ids.forEach((m, i) => {
+    let chunk = text.slice(m.index, i + 1 < ids.length ? ids[i+1].index : text.length);
+    if(i + 1 < ids.length) chunk = chunk.replace(/[\r\n]+\s*\d+\s*$/,'');
+    const p = parseCRRow(chunk);
+    const key = String(p.ticket||'').toUpperCase();
+    if(!key || seen.has(key)) return;
+    seen.add(key);
+    p.rows = 1;
+    list.push(p);
+  });
+  return list;
+}
+
+let crBulk = [];
+function crSubmitLabel(){
+  return crEditKey ? '<i class="fas fa-save"></i> Update Change Request' : '<i class="fas fa-paper-plane"></i> Save Change Request';
+}
+function crBulkClear(){
+  crBulk = [];
+  const b = crEl('cr-bulk'); if(b){ b.style.display = 'none'; b.innerHTML = ''; }
+  const g = document.querySelector('#page-cr .cr-grid'); if(g) g.style.display = '';
+  const s = crEl('cr-submit'); if(s) s.innerHTML = crSubmitLabel();
+}
+function crBulkShow(list){
+  const existing = new Set((window.changeRequests||[]).map(x => String(x.ticket||'').toUpperCase()));
+  crBulk = list.map(p => ({ ticket:p.ticket||'', clientName:p.clientName||'', reqType:p.reqType||'', area:p.area||'',
+    contact:p.contact||'', address:p.address||'', dup: existing.has(String(p.ticket||'').toUpperCase()) }));
+  crBulkRender();
+  const g = document.querySelector('#page-cr .cr-grid'); if(g) g.style.display = 'none';
+  crEl('cr-bulk').style.display = '';
+  const n = crBulk.filter(x => !x.dup).length, d = crBulk.length - n;
+  crEl('cr-submit').innerHTML = '<i class="fas fa-paper-plane"></i> Save All (' + n + ')';
+  crHint(crBulk.length + ' Change Requests found' + (d ? ' (' + d + ' already saved - will be skipped)' : '') + '. Check Contact & Address, then Save All.', true);
+}
+function crBulkRender(){
+  const e = v => escapeHtml(v);
+  crEl('cr-bulk').innerHTML = '<div class="cr-bulk-wrap"><table class="cr-bulk-table"><thead><tr><th>#</th><th>Ticket ID</th><th>Client</th><th>Area</th><th>Contact Number</th><th>Address</th><th></th></tr></thead><tbody>'
+    + crBulk.map((x,i) => '<tr class="' + (x.dup ? 'cr-dup' : '') + '">'
+      + '<td style="text-align:center">' + (i+1) + '</td>'
+      + '<td><span class="cr-id">' + e(x.ticket) + '</span>' + (x.dup ? '<br><span class="cr-chip pending">Already saved</span>' : '') + '</td>'
+      + '<td><span class="cr-main">' + e(x.clientName) + '</span><span class="cr-sub">' + e(x.reqType) + '</span></td>'
+      + '<td><input type="text" value="' + e(x.area) + '" class="' + (x.area ? '' : 'cr-miss') + '" oninput="crBulkSet(' + i + ',\'area\',this)"></td>'
+      + '<td><input type="text" value="' + e(x.contact) + '" placeholder="Contact" oninput="crBulkSet(' + i + ',\'contact\',this)"></td>'
+      + '<td><input type="text" value="' + e(x.address) + '" placeholder="Address" class="' + (x.address ? '' : 'cr-miss') + ' cr-addr" oninput="crBulkSet(' + i + ',\'address\',this)"></td>'
+      + '<td style="text-align:center"><button type="button" class="cr-bulk-rm" title="Remove this row" onclick="crBulkRemove(' + i + ')">&times;</button></td></tr>').join('')
+    + '</tbody></table></div>';
+}
+function crBulkSet(i, f, el){
+  if(!crBulk[i]) return;
+  crBulk[i][f] = el.value;
+  if(f !== 'contact') el.classList.toggle('cr-miss', !el.value.trim());
+}
+function crBulkRemove(i){
+  crBulk.splice(i,1);
+  if(!crBulk.length){ resetCRForm(); return; }
+  crBulkShow(crBulk);
+}
+async function submitCRBulk(){
+  if(!currentUser || !canAccessCR()) return;
+  const btn = crEl('cr-submit');
+  if(btn.disabled) return;
+  const existing = new Set((window.changeRequests||[]).map(x => String(x.ticket||'').toUpperCase()));
+  crBulk.forEach(x => x.dup = existing.has(String(x.ticket||'').toUpperCase()));
+  const todo = crBulk.filter(x => !x.dup);
+  if(!todo.length){ toast('⚠ All these tickets are already in Change Request!'); return; }
+  const nonCR = todo.filter(x => !crIsCR(x.ticket));
+  if(nonCR.length){ toast('⚠ Only tickets starting with CR- can be entered in Change Request!'); return; }
+  const bad = todo.filter(x => !x.ticket || !x.clientName || !x.area.trim() || !x.address.trim());
+  if(bad.length){
+    crBulkRender();
+    toast('⚠ Area / Address missing in ' + bad.length + ' row(s) - fill the red boxes or remove the row.');
+    return;
+  }
+  btn.disabled = true;
+  const base = Date.now(), saved = new Set();
+  for(let i = 0; i < todo.length; i++){
+    const x = todo[i];
+    const data = { ticket:x.ticket.trim(), clientName:x.clientName.trim(), reqType:x.reqType.trim(), area:x.area.trim(),
+      contact:x.contact.trim(), address:x.address.trim(),
+      id: base + (todo.length - i), status:'pending', submittedBy: currentUser.username, submittedByName: currentUser.name };
+    if(await window._fbPushCR(data)) saved.add(x.ticket);
+  }
+  btn.disabled = false;
+  const skipped = crBulk.length - todo.length, failed = todo.length - saved.size;
+  if(!failed){ resetCRForm(); toast('✅ ' + saved.size + ' Change Requests saved' + (skipped ? ' (' + skipped + ' already existed, skipped)' : '') + '!'); return; }
+  crBulk = crBulk.filter(x => !saved.has(x.ticket));
+  crBulkShow(crBulk);
+  toast('⚠ ' + saved.size + ' saved, ' + failed + ' failed. Check connection and press Save All again.');
+}
+
+function autoFillCR(){
+  const raw = crEl('cr-pastebox').value;
+  if(!raw.trim()){ crHint(''); crBulkClear(); return; }
+  const list = crParseAll(raw);
+  if(list.length >= 1 && !crEditKey){ crAutoImport(list); return; }
+  crBulkClear();
+  if(!list.length){ crHint('No ticket starting with CR- found. Only CR- tickets can be entered in Change Request.'); return; }
+  const p = list[0];
+  // a different ticket: the previously filled address belongs to the old one
+  if(crFilledTicket && crFilledTicket !== p.ticket) crEl('cr-address').value = '';
+  crFilledTicket = p.ticket;
+  Object.entries(CR_FIELDS).forEach(([k,id]) => crEl(id).value = p[k] || '');
+  if(p.address) crEl('cr-address').value = p.address;
+  const missing = Object.keys(CR_FIELDS).filter(k => k !== 'contact' && !p[k]).map(k => CR_LABELS[k]);
+  const notes = [];
+  if(list.length === 0 && p.rows > 1) notes.push('Several rows pasted - only the first one was filled.');
+  if(missing.length) notes.push('Please check, not found: ' + missing.join(', ') + '.');
+  if(notes.length) crHint(notes.join(' ')); else crHint(p.address ? 'All fields filled. Check Contact & Address, then Save.' : 'All fields filled. Now type the Address.', true);
+}
+// after a real paste, jump straight to the Address box
+crEl('cr-pastebox').addEventListener('paste', () => setTimeout(() => { if(crEl('cr-ticket').value) crEl('cr-address').focus(); }, 50));
+
+function resetCRForm(){
+  crEditKey = ''; crFilledTicket = '';
+  ['cr-pastebox','cr-address', ...Object.values(CR_FIELDS)].forEach(id => crEl(id).value = '');
+  crHint('');
+  crBulkClear();
+  crEl('cr-cancel').style.display = 'none';
+  crEl('cr-clear').style.display = '';
+  crEl('cr-submit').innerHTML = '<i class="fas fa-paper-plane"></i> Save Change Request';
+}
+
+async function submitCR(){
+  if(!currentUser || !canAccessCR()) return;
+  if(crBulk.length) return submitCRBulk();
+  const btn = crEl('cr-submit');
+  if(btn.disabled) return;
+  const data = {};
+  Object.entries(CR_FIELDS).forEach(([k,id]) => data[k] = crEl(id).value.trim());
+  data.address = crEl('cr-address').value.trim();
+  if(data.ticket && !crIsCR(data.ticket)){ toast('⚠ Only tickets starting with CR- can be entered in Change Request!'); crEl('cr-ticket').focus(); return; }
+  if(!data.ticket || !data.clientName || !data.area || !data.address){
+    toast('⚠ Please fill Ticket ID, Client Name, Area and Address!');
+    if(data.ticket && data.clientName) crEl('cr-address').focus();
+    return;
+  }
+  const dup = (window.changeRequests||[]).find(x => x.firebaseKey !== crEditKey && String(x.ticket||'').toUpperCase() === data.ticket.toUpperCase());
+  if(dup){ toast('⚠ ' + data.ticket + ' is already in Change Request (' + (crState(dup).status === 'done' ? 'Completed' : 'Open') + ')!'); return; }
+  const key = crEditKey;
+  let old = null;
+  if(key){
+    old = (window.changeRequests||[]).find(x => x.firebaseKey === key);
+    if(!old){ toast('❌ This entry no longer exists!'); resetCRForm(); return; }
+    if(!canEditCR(old)){ toast('❌ Permission denied!'); return; }
+  }
+  btn.disabled = true;
+  const ok = key ? await window._fbUpdateCR(key, data)
+                 : await window._fbPushCR({ ...data, id: Date.now(), status: 'pending', submittedBy: currentUser.username, submittedByName: currentUser.name });
+  if(ok && old) await crPushEditToRunning(old, data);
+  btn.disabled = false;
+  if(ok){ resetCRForm(); toast(key ? '✅ Change Request updated!' : '✅ Change Request saved!'); }
+  else toast('❌ Failed to save Change Request! Check connection.');
+}
+
+// An assigned CR lives in Running Task too, so Running Task permissions apply to it
+function canEditCR(t){
+  if(!currentUser || !t || !canAccessCR()) return false;
+  const st = crState(t).status;
+  if(st === 'done') return false;
+  if(canEditDeleteRunningTask()) return true;
+  return t.submittedBy === currentUser.username && (st === 'pending' || canSeeRunningTask());
+}
+function canDeleteCR(t){
+  if(!currentUser || !t || !canAccessCR()) return false;
+  return crState(t).status === 'done' ? canDeleteCompletedToday() : canEditDeleteRunningTask();
+}
+
+function editCR(key){
+  const t = (window.changeRequests||[]).find(x => x.firebaseKey === key);
+  if(!t || !canEditCR(t)){ toast('❌ Permission denied!'); return; }
+  resetCRForm();
+  crSetFormOpen(true);
+  crEditKey = key; crFilledTicket = t.ticket || '';
+  Object.entries(CR_FIELDS).forEach(([k,id]) => crEl(id).value = t[k] || '');
+  crEl('cr-address').value = t.address || '';
+  crEl('cr-cancel').style.display = '';
+  crEl('cr-clear').style.display = 'none';
+  crEl('cr-submit').innerHTML = '<i class="fas fa-save"></i> Update Change Request';
+  const sc = document.querySelector('.content'); if(sc) sc.scrollTo({ top:0, behavior:'smooth' });
+  window.scrollTo({ top:0, behavior:'smooth' });
+}
+
+async function deleteCR(key){
+  const t = (window.changeRequests||[]).find(x => x.firebaseKey === key);
+  if(!t || !canDeleteCR(t)){ toast('❌ Permission denied!'); return; }
+  const st = crState(t);
+  const running = st.status === 'assigned' ? st.rows : [];
+  if(!confirm('Delete Change Request ' + (t.ticket||'') + '?' + (running.length ? '\nIt will also be removed from Running Task and Technician Task.' : '') + ' This cannot be undone.')) return;
+  for(const f of running){
+    if(!await window._fbDeleteFiber(f.firebaseKey)){ toast('❌ Delete failed! Check connection.'); return; }
+  }
+  if(running.length) await deleteTechnicianDashboardTasks([...new Set(running.map(f => f.tki))]);
+  const ok = await window._fbDeleteCR(key);
+  if(ok) crJustSaved.delete(String(t.ticket||'').toUpperCase());   // a deleted ticket can be entered again as new
+  if(ok && crEditKey === key) resetCRForm();
+  toast(ok ? '🗑 Entry deleted successfully' : '❌ Delete failed! Check connection.');
+}
+
+// ----- Link with Running Task (fiberTeamTickets) and Technician Task -----
+const crUp = v => String(v||'').trim().toUpperCase();
+// Running Task rows of a CR: rows created from it, plus a still-running row with the same Ticket ID
+function crRows(cr){
+  return (window.fiberTeamTickets||[]).filter(f => f && (f.crKey === cr.firebaseKey ||
+    (!f.crKey && f.status !== 'done' && crUp(f.tki) === crUp(cr.ticket))));
+}
+// Current state, so that anything done on the Running Task page shows here as well
+function crState(cr){
+  const rows = crRows(cr);
+  const doneRows = rows.filter(f => f.status === 'done');
+  const uniq = a => [...new Set(a.filter(Boolean))];
+  if(cr.status === 'done' || doneRows.length){
+    const stored = cr.status === 'done';
+    return { status:'done', rows,
+      eng: stored ? cr.eng : doneRows[0].assignEng,
+      techs: stored ? (Array.isArray(cr.techs) ? cr.techs : []) : uniq(rows.map(f => f.assignTech)),
+      doneAt: cr.doneAt || (doneRows[0] && doneRows[0].doneAt) || 0 };
+  }
+  if(rows.length) return { status:'assigned', rows, eng: uniq(rows.map(f => f.assignEng)).join(', '), techs: uniq(rows.map(f => f.assignTech)) };
+  return { status:'pending', rows, eng:'', techs:[] };
+}
+
+// Change or remove one technician's ongoing task(s) in the Technician Task app
+async function crTechTask(ticket, person, method, fields){
+  try{
+    const res = await fetch(TECH_DASH_FB_URL + '/tasks.json');
+    if(!res.ok) return false;
+    const data = await res.json() || {};
+    for(const [k, task] of Object.entries(data)){
+      if(!task || task.ticket !== ticket || task.person !== person || task.status !== 'ongoing') continue;
+      const r = await fetch(`${TECH_DASH_FB_URL}/tasks/${k}.json`, fields
+        ? { method, headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(fields) } : { method });
+      if(!r.ok) return false;
+    }
+    return true;
+  }catch(e){ console.error('Technician Task sync failed:', e); return false; }
+}
+
+// Puts the CR into Running Task + Technician Task (one row per technician), or changes the assignment
+async function crApplyAssignment(cr, eng, techs){
+  const current = crRows(cr).filter(f => f.status !== 'done');
+  const kept = [], removed = [], keys = [];
+  current.forEach(f => (techs.includes(f.assignTech) && !kept.some(k => k.assignTech === f.assignTech) ? kept : removed).push(f));
+  let techOk = true;
+  for(const tech of techs.filter(n => !kept.some(f => f.assignTech === n))){
+    const fd = { id: Date.now() + Math.random(), tki: cr.ticket, clientCode:'', clientName: cr.clientName || '',
+      address: cr.address || '', contact: cr.contact || 'N/A', clientCat:'N/A', fwdDate:'N/A', area: cr.area || 'N/A',
+      assignEng: eng, assignTech: tech, status:'running', submittedBy: currentUser.username, crKey: cr.firebaseKey };
+    const key = await window._fbPushFiberCR(fd);
+    if(!key) return null;
+    keys.push(key);
+    if(!await pushTaskToTechnicianDashboard(fd)) techOk = false;
+  }
+  for(const f of kept){
+    if(!await window._fbUpdateFiberCR(f.firebaseKey, { assignEng: eng, crKey: cr.firebaseKey })) return null;
+    keys.push(f.firebaseKey);
+    if(!await crTechTask(f.tki, f.assignTech, 'PATCH', { assignedBy: eng })) techOk = false;
+  }
+  for(const f of removed){
+    if(!await window._fbDeleteFiber(f.firebaseKey)) return null;
+    // a duplicate row of a technician who stays assigned must not remove that technician's task
+    if(!techs.includes(f.assignTech) && !await crTechTask(f.tki, f.assignTech, 'DELETE')) techOk = false;
+  }
+  const ok = await window._fbUpdateCR(cr.firebaseKey, { eng, techs, status:'assigned',
+    assignedAt: Date.now(), assignedBy: currentUser.name || currentUser.username });
+  return ok ? { keys, techOk } : null;
+}
+
+// CR details edited here -> same change in Running Task and Technician Task
+async function crPushEditToRunning(old, data){
+  const rows = crRows(old).filter(f => f.status !== 'done');
+  if(!rows.length) return;
+  const fields = { tki: data.ticket, clientName: data.clientName, area: data.area, address: data.address, contact: data.contact || 'N/A', crKey: old.firebaseKey };
+  for(const f of rows){
+    if(!await window._fbUpdateFiberCR(f.firebaseKey, fields)) toast('⚠ Running Task could not be updated!');
+  }
+  for(const tki of new Set(rows.map(f => f.tki))){
+    await syncTechnicianDashboardTaskEdit(tki, { ticket: data.ticket, area: data.area, address: data.address,
+      clientCodeName: [rows[0].clientCode, data.clientName].filter(Boolean).join(' - ') });
+  }
+}
+// Row edited on the Running Task page -> same change here
+async function crSyncFromRunning(row, f){
+  const cr = crForRow(row);
+  if(!cr || cr.status === 'done') return;
+  await window._fbUpdateCR(cr.firebaseKey, { ticket: f.tki, clientName: f.clientName, area: f.area, address: f.address });
+}
+// Terminate / Temporary Stop Change Requests: the collected ONU MAC is compulsory when Done is submitted
+function crNeedsOnuMac(row){
+  const cr = row ? crForRow(row) : null;
+  const type = String((cr && cr.reqType) || '').toLowerCase();
+  return !!cr && /terminat|temporary\s*stop|temp\.?\s*stop/.test(type);
+}
+function crSyncMacField(){
+  const lab = document.getElementById('f-mac-label'), inp = document.getElementById('f-mac');
+  if(!lab || !inp) return;
+  const row = window._fiberDonePendingKey ? (window.fiberTeamTickets||[]).find(x => x.firebaseKey === window._fiberDonePendingKey) : null;
+  const need = crNeedsOnuMac(row);
+  let wrap = document.getElementById('f-mac-nc-wrap');
+  if(!wrap){
+    wrap = document.createElement('div'); wrap.id = 'f-mac-nc-wrap';
+    wrap.style.cssText = "display:none;align-items:center;gap:7px;margin-top:1px;font-family:'Exo 2',sans-serif;font-size:.74rem;font-weight:800;color:#b45309;cursor:pointer;user-select:none";
+    wrap.innerHTML = '<input type="checkbox" id="f-mac-nc" style="width:15px;height:15px;min-height:0;padding:0;margin:0;flex:none;box-shadow:none;cursor:pointer"><span>ONU not collected — write a minimum update instead</span>';
+    inp.parentNode.appendChild(wrap);
+    const cb = wrap.querySelector('input');
+    cb.addEventListener('change', function(){ inp.value = ''; crSyncMacField(); inp.focus(); });
+    wrap.querySelector('span').addEventListener('click', function(){ cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); });
+  }
+  const cb = document.getElementById('f-mac-nc');
+  if(!need && cb && cb.checked) cb.checked = false;
+  const nc = need && !!(cb && cb.checked);
+  wrap.style.display = need ? 'flex' : 'none';
+  inp.dataset.freeText = nc ? '1' : '';
+  lab.innerHTML = '<i class="fas fa-network-wired"></i>' + (nc ? 'Update — why ONU not collected <span style="color:#dc2626">*</span>' : (need ? 'Collected ONU MAC-Address <span style="color:#dc2626">*</span>' : 'ONU MAC-Address'));
+  inp.placeholder = nc ? 'Write a minimum update (at least 5 characters)' : (need ? 'Enter collected ONU MAC (required)' : 'Enter ONU MAC if used');
+  inp.classList.toggle('mac-required', need);
+}
+function crForRow(row){
+  const all = window.changeRequests || [];
+  return row.crKey ? all.find(c => c.firebaseKey === row.crKey)
+    : all.find(c => c.status !== 'done' && crUp(c.ticket) === crUp(row.tki));
+}
+// A CR task is only completed if the ticket submitted in Ticket Entry is that task's ticket
+function crPendingMatches(ticketList){
+  const row = (window.fiberTeamTickets||[]).find(x => x.firebaseKey === window._fiberDonePendingKey);
+  if(!row || !crForRow(row) || ticketList.some(t => crUp(t) === crUp(row.tki))) return true;
+  window._fiberDonePendingKey = null;
+  return false;
+}
+// Called after Ticket Entry submit has marked a Running Task row Done: finish the whole CR
+async function crOnRunningDone(row, remarks, mac){
+  const cr = crForRow(row);
+  if(!cr || cr.status === 'done') return;
+  const others = crRows(cr).filter(f => f.firebaseKey !== row.firebaseKey && f.status !== 'done');
+  for(const f of others){
+    if(!await window._fbMarkFiberDone(f.firebaseKey)){ toast('⚠ One Running Task row could not be marked Done!'); continue; }
+    if(f.tki !== row.tki) markTechnicianDashboardTaskDone(f.tki);
+  }
+  const techs = [...new Set([row, ...others].map(f => f.assignTech).concat(
+    crRows(cr).filter(f => f.status === 'done').map(f => f.assignTech)).filter(Boolean))];
+  const ok = await window._fbUpdateCR(cr.firebaseKey, { status:'done', eng: row.assignEng || '', techs,
+    doneAt: Date.now(), doneBy: currentUser.name || currentUser.username, doneRemarks: remarks || '',
+    ...(mac ? { collectedMac: mac } : {}) });
+  if(!ok) toast('⚠ Change Request status could not be saved!');
+}
+
+// ----- Assign / Done buttons -----
+// Done works exactly like Running Task's Done: it opens Ticket Entry, and submitting completes it everywhere
+function doneCR(key){
+  const t = (window.changeRequests||[]).find(x => x.firebaseKey === key);
+  if(!t){ toast('❌ Entry not found!'); return; }
+  if(!canSeeRunningTask() || !canAccessCR()){ toast('❌ Permission denied!'); return; }
+  const st = crState(t);
+  if(st.status === 'done'){ toast('⚠ This Change Request is already Done.'); return; }
+  if(st.status === 'assigned') markFiberTaskDone(st.rows[0].firebaseKey);
+  else openCRModal(key, 'done');   // not assigned yet: choose Engineer & Technician first
+}
+function openCRModal(key, mode){
+  const t = (window.changeRequests||[]).find(x => x.firebaseKey === key);
+  if(!t){ toast('❌ Entry not found!'); return; }
+  if(!canSeeRunningTask() || !canAccessCR()){ toast('❌ Permission denied!'); return; }
+  const st = crState(t);
+  if(st.status === 'done'){ toast('⚠ This Change Request is already Done.'); return; }
+  const modal = crEl('cr-modal');
+  modal.dataset.key = key; modal.dataset.mode = mode;
+  const isDone = mode === 'done';
+  crEl('cr-m-title').textContent = isDone ? 'Done' : (st.status === 'assigned' ? 'Change Assignment' : 'Assign');
+  crEl('cr-m-icon').className = isDone ? 'fas fa-check-circle' : 'fas fa-user-check';
+  crEl('cr-m-ticket').textContent = '- ' + (t.ticket || '');
+  const me = getSelfEngineerInfo();
+  const selected = (st.rows[0] && st.rows[0].assignEng) || (me && me.lock ? me.name : '');
+  let html = '<option value="">Select Engineer</option>';
+  const listed = [];
+  ['CS','FI'].forEach(g => {
+    const names = getEngineerNamesByGroup(g);
+    listed.push(...names);
+    if(names.length) html += '<optgroup label="' + g + '">' + names.map(n => '<option>' + escOpt(n) + '</option>').join('') + '</optgroup>';
+  });
+  if(selected && !listed.includes(selected)) html += '<option>' + escOpt(selected) + '</option>';
+  crEl('cr-m-eng').innerHTML = html;
+  crEl('cr-m-eng').value = selected;
+  crEl('cr-m-techs').innerHTML = TECHNICIANS.map(n =>
+    '<button type="button" class="tech-btn' + (st.techs.includes(n) ? ' active' : '') + '" data-tech="' + n + '" onclick="toggleTechBtn(this)">' + n + '</button>').join('');
+  crEl('cr-m-note').style.display = isDone ? '' : 'none';
+  crEl('cr-m-note').textContent = 'Next, Ticket Entry opens. The task is Done after you submit there.' + (isDone && /terminat|temporary\s*stop|temp\.?\s*stop/i.test(t.reqType||'') ? ' Collected ONU MAC-Address is required for this request type.' : '');
+  crEl('cr-m-err').classList.remove('show');
+  crEl('cr-m-ok').disabled = false;
+  crEl('cr-m-ok').innerHTML = isDone ? '<i class="fas fa-check"></i> Done' : '<i class="fas fa-user-check"></i> Assign';
+  modal.classList.add('show');
+}
+function closeCRModal(){ crEl('cr-modal').classList.remove('show'); }
+
+async function saveCRModal(){
+  const modal = crEl('cr-modal');
+  const key = modal.dataset.key, isDone = modal.dataset.mode === 'done';
+  const btn = crEl('cr-m-ok'), err = crEl('cr-m-err');
+  if(!currentUser || !canSeeRunningTask() || !canAccessCR() || btn.disabled) return;
+  const eng = crEl('cr-m-eng').value;
+  const techs = Array.from(document.querySelectorAll('#cr-m-techs .tech-btn.active')).map(b => b.dataset.tech);
+  if(!eng || !techs.length){ err.textContent = 'Please select both Engineer and Technician.'; err.classList.add('show'); return; }
+  const t = (window.changeRequests||[]).find(x => x.firebaseKey === key);
+  if(!t){ closeCRModal(); toast('❌ This entry no longer exists!'); return; }
+  if(crState(t).status === 'done'){ closeCRModal(); toast('⚠ This Change Request is already Done.'); return; }
+  const label = btn.innerHTML;
+  btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Saving...';
+  const res = await crApplyAssignment(t, eng, techs);
+  btn.disabled = false; btn.innerHTML = label;
+  if(!res){ err.textContent = 'Save failed. Please check connection and try again.'; err.classList.add('show'); return; }
+  closeCRModal();
+  if(!res.techOk) toast('⚠ Saved in Running Task, but Technician Task could not be updated!');
+  if(isDone){
+    // wait until the new Running Task row has arrived, then open Ticket Entry
+    for(let i=0; i<30 && !(window.fiberTeamTickets||[]).some(f => f.firebaseKey === res.keys[0]); i++) await new Promise(r => setTimeout(r,100));
+    markFiberTaskDone(res.keys[0]);
+  } else if(res.techOk) toast('✅ Assigned to ' + eng + ' & ' + techs.join(', ') + ' — now in Running Task');
+}
+
+// ----- Tables -----
+function setCrDoneRange(which,val){
+  if(which==='from'){ window.crDoneFrom = val||''; if(!window.crDoneTo || (val && window.crDoneTo < val)) window.crDoneTo = val||''; }
+  else { window.crDoneTo = val||''; if(!window.crDoneFrom || (val && window.crDoneFrom > val)) window.crDoneFrom = val||''; }
+  renderCR();
+}
+function renderCR(){
+  const all = (window.changeRequests||[]).filter(t => t && t.ticket);
+  const states = new Map(all.map(t => [t, crState(t)]));
+  const openAll = all.filter(t => states.get(t).status !== 'done');
+  ['dashtab-cr-count','crtab-cr-count'].forEach(id => {
+    const badge = crEl(id);
+    if(badge){ badge.style.display = openAll.length ? 'inline-flex' : 'none'; badge.textContent = openAll.length; }
+  });
+  try{
+    crApplyAccess();
+    const fb = crEl('crtab-fiber-btn'); if(fb) fb.style.display = canSeeRunningTask() ? '' : 'none';
+    const wb = crEl('crtab-walog-btn'); if(wb) wb.style.display = isFullAdmin() ? '' : 'none';
+  }catch(err){}
+  const openTb = crEl('cr-open-tbody'), doneTb = crEl('cr-done-tbody');
+  if(!openTb || !doneTb) return;
+  crEl('cr-warn').style.display = window.crError ? '' : 'none';
+
+  const q = crEl('cr-search').value.toLowerCase().trim();
+  const match = t => !q || [t.ticket,t.clientName,t.reqType,t.area,t.address,t.contact,states.get(t).eng,states.get(t).techs.join(' ')].join(' ').toLowerCase().includes(q);
+  const open = openAll.filter(match).sort(crCompareOld);
+  const todayISO = new Date().toLocaleDateString('en-CA');
+  let fromISO = window.crDoneFrom || todayISO, toISO = window.crDoneTo || todayISO;
+  if(fromISO > toISO){ const x = fromISO; fromISO = toISO; toISO = x; }
+  const inRange = t => { const ts = states.get(t).doneAt; if(!ts) return false; const d = new Date(ts).toLocaleDateString('en-CA'); return d >= fromISO && d <= toISO; };
+  const done = all.filter(t => states.get(t).status === 'done').filter(inRange).filter(match).sort((a,b) => (states.get(b).doneAt||0) - (states.get(a).doneAt||0));
+  const crTitle = crEl('cr-done-title');
+  if(crTitle) crTitle.innerHTML = '<i class="fas fa-check-circle"></i>' + ((fromISO===todayISO && toISO===todayISO) ? 'Completed Today' : (fromISO===toISO ? 'Completed on ' + fmtDateDisp(fromISO) : 'Completed: ' + fmtDateDisp(fromISO) + ' → ' + fmtDateDisp(toISO)));
+  const cdf = crEl('cr-done-from'), cdt = crEl('cr-done-to');
+  if(cdf && cdf.value !== fromISO){ if(cdf._flatpickr) cdf._flatpickr.setDate(fromISO, false); else cdf.value = fromISO; }
+  if(cdt && cdt.value !== toISO){ if(cdt._flatpickr) cdt._flatpickr.setDate(toISO, false); else cdt.value = toISO; }
+  crEl('cr-open-cnt').textContent = open.length + ' open';
+  crEl('cr-done-cnt').textContent = done.length + ' done';
+
+  const e = v => escapeHtml(v);
+  const sub = (label, v) => v ? '<span class="cr-sub">' + label + e(v) + '</span>' : '';
+  const stamp = ts => ts ? new Date(ts).toLocaleString('en-GB', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit', hour12:true }) : '';
+  const delBtn = t => canDeleteCR(t) ? '<button class="btn-row-del" onclick="deleteCR(\'' + t.firebaseKey + '\')" title="Delete this entry"><i class="fas fa-trash"></i></button>' : '';
+  const common = (t, i) => {
+    const s = states.get(t), st = s.status;
+    return '<td>' + (i+1) + '</td>'
+      + '<td><span class="cr-id">' + e(t.ticket) + '</span><br><span class="cr-chip ' + st + '">' + st.toUpperCase() + '</span></td>'
+      + '<td class="cr-left"><span class="cr-main">' + e(t.clientName) + '</span>' + sub('', t.reqType) + '</td>'
+      + '<td class="cr-left"><span class="cr-main">' + e(t.area || '—') + '</span>' + sub('', t.address) + sub('📞 ', t.contact) + '</td>'
+      + '<td>' + (s.eng ? '<span class="cr-main">' + e(s.eng) + '</span>' + sub('Tech: ', s.techs.join(', ')) : '<span class="cr-sub">Not assigned</span>') + '</td>';
+  };
+  const empty = msg => '<tr><td colspan="6" class="cr-empty">' + msg + '</td></tr>';
+
+  const act = canSeeRunningTask() && canAccessCR();
+  openTb.innerHTML = open.length ? open.map((t,i) => '<tr>' + common(t,i)
+    + '<td class="cr-actions">'
+    + (act ? '<button class="cr-btn assign" onclick="openCRModal(\'' + t.firebaseKey + '\',\'assign\')">' + (states.get(t).status === 'assigned' ? 'Reassign' : 'Assign') + '</button>'
+           + '<button class="cr-btn done" onclick="doneCR(\'' + t.firebaseKey + '\')">Done</button>' : '')
+    + (canEditCR(t) ? '<button class="btn-row-edit" onclick="editCR(\'' + t.firebaseKey + '\')" title="Edit details"><i class="fas fa-pen"></i></button>' : '')
+    + (delBtn(t) || (act || canEditCR(t) ? '' : '<span class="cr-na">—</span>')) + '</td></tr>').join('') : empty(q ? 'No matching open Change Request.' : 'No open Change Request.');
+
+  doneTb.innerHTML = done.length ? done.map((t,i) => '<tr>' + common(t,i)
+    + '<td><span class="cr-main">' + e(stamp(states.get(t).doneAt)) + '</span>' + sub('ONU MAC: ', t.collectedMac) + sub('By: ', t.doneBy) + sub('Remarks: ', t.doneRemarks) + delBtn(t) + '</td></tr>').join('')
+    : empty(q ? 'No matching completed Change Request.' : 'No completed Change Request for this date.');
+}
+renderCR();
+</script>
+
     <!-- INVENTORY REPORT: full-screen overlay; Back button lives in the inventory's own header -->
     <div id="page-inventory" aria-hidden="true">
       <iframe id="inv-frame" title="Inventory Report"></iframe>
@@ -8471,6 +9482,52 @@ input::placeholder{text-align:center}
 #rt-table th:nth-child(3),#rt-done-table th:nth-child(3),#rt-tbody td:nth-child(3),#rt-done-tbody td:nth-child(3){width:auto !important;min-width:140px !important;max-width:none !important;white-space:normal !important}
 #rt-tbody td:nth-child(3) *,#rt-done-tbody td:nth-child(3) *{white-space:normal !important;overflow-wrap:anywhere !important;word-break:break-word !important}
 #rt-tbody td:nth-child(7),#rt-done-tbody td:nth-child(7){padding-left:9px !important;padding-right:9px !important}
+/* ===== Running Task page: compact layout (smaller header, title bars, rows, gaps) ===== */
+#page-runningtask.rt-embedded{margin-top:8px !important}
+#page-runningtask > .form-card{padding:6px 14px !important;margin-bottom:6px !important;margin-top:0 !important}
+#page-runningtask > .form-card .page-ttl{font-size:.88rem !important}
+#page-runningtask #btn-clear-fiber{height:24px !important;padding:0 10px !important;font-size:.62rem !important}
+#page-runningtask .tbl-card + .tbl-card{margin-top:8px !important}
+#page-runningtask .tbl-card[style*="margin-top"]{margin-top:8px !important}
+#page-runningtask .tbl-card{border-radius:12px !important}
+#page-runningtask .tbl-top{padding:4px 12px !important;min-height:0 !important}
+#page-runningtask .tbl-top .tbl-title{font-size:.82rem !important;gap:7px !important}
+#page-runningtask .tbl-top .tbl-title i{width:21px !important;height:21px !important;font-size:.62rem !important;border-radius:6px !important}
+#page-runningtask .tbl-top .tbl-badge{padding:1px 9px !important;font-size:.64rem !important;height:auto !important}
+#page-runningtask .tbl-top input,#page-runningtask .tbl-top .fp-alt-date{height:22px !important;font-size:.68rem !important;padding:1px 6px !important;border-radius:6px !important}
+#page-runningtask .tbl-top button{height:22px !important;font-size:.64rem !important;padding:0 9px !important}
+#page-runningtask .tbl-top span[style*="font-size:.68rem"]{font-size:.64rem !important}
+#rt-table th,#rt-done-table th{padding-top:4px !important;padding-bottom:4px !important;font-size:.7rem !important;line-height:1.15 !important}
+#rt-tbody td:nth-child(n),#rt-done-tbody td:nth-child(n){padding-top:2px !important;padding-bottom:2px !important;line-height:1.2 !important}
+#rt-tbody tr td:nth-child(3) div,#rt-done-tbody tr td:nth-child(3) div{line-height:1.2 !important;font-size:.7rem !important}
+#rt-tbody td .rt-tech-wrap .rt-assign-at-sm,#rt-done-tbody td .rt-tech-wrap .rt-assign-at-sm,#rt-done-tbody tr.rt-row-done td .rt-done-at{flex-direction:row !important;gap:5px !important;padding:1px 7px !important;border-radius:7px !important;line-height:1.15 !important}
+#rt-tbody td .rt-tech-wrap .rt-assign-at-sm span.rt-fwd-date,#rt-tbody td .rt-tech-wrap .rt-assign-at-sm span.rt-fwd-time,
+#rt-done-tbody td .rt-tech-wrap .rt-assign-at-sm span.rt-fwd-date,#rt-done-tbody td .rt-tech-wrap .rt-assign-at-sm span.rt-fwd-time,
+#rt-done-tbody tr.rt-row-done td .rt-done-at span.rt-fwd-date,#rt-done-tbody tr.rt-row-done td .rt-done-at span.rt-fwd-time{display:inline !important;font-size:.64rem !important;line-height:1.15 !important}
+#rt-tbody .rt-action-group{padding:1px !important}
+#rt-tbody .rt-status-btn{padding:3px 12px !important;font-size:.66rem !important}
+#rt-tbody td:nth-child(8) .btn-row-edit,#rt-tbody td:nth-child(8) .btn-row-del,#rt-done-tbody td:nth-child(8) .btn-row-del{padding:2px 4px !important}
+/* ===== ChangeRequest page: compact layout (same density as Running Task) ===== */
+#page-cr .cr-form.cr-collapsed,#page-cr .cr-form:not(.cr-collapsed){padding:8px 18px !important}
+#page-cr .tbl-card.cr-card{margin-top:8px !important;border-radius:12px !important}
+#page-cr .tbl-card.cr-card .tbl-top{padding:4px 12px !important;min-height:0 !important}
+#page-cr .tbl-card.cr-card .tbl-title{font-size:.82rem !important;gap:7px !important}
+#page-cr .tbl-card.cr-card .tbl-title i{width:21px !important;height:21px !important;font-size:.62rem !important;border-radius:6px !important}
+#page-cr .tbl-card.cr-card .tbl-badge{padding:1px 9px !important;font-size:.64rem !important;height:auto !important}
+#page-cr #cr-search{height:22px !important;font-size:.7rem !important;padding:1px 9px !important;border-radius:6px !important;width:160px}
+#page-cr .tbl-card.cr-card .cr-top-dates input,#page-cr .tbl-card.cr-card .cr-top-dates .fp-alt-date{height:22px !important;font-size:.68rem !important;padding:1px 6px !important;border-radius:6px !important}
+#page-cr .tbl-card.cr-card .cr-top-dates button{height:22px !important;font-size:.64rem !important;padding:0 9px !important}
+#page-cr .tbl-card.cr-card .cr-top-dates .cr-dl{font-size:.64rem}
+#page-cr .tbl-card.cr-card .cr-table th{padding:4px 6px !important;font-size:.68rem !important;line-height:1.15 !important}
+#page-cr .tbl-card.cr-card .cr-table td{padding:3px 6px !important;line-height:1.2 !important;font-size:.72rem !important}
+#page-cr .cr-sub{font-size:.66rem !important;margin-top:0 !important;line-height:1.2}
+#page-cr .cr-chip{margin-top:1px !important;padding:0 8px !important;font-size:.58rem !important}
+#page-cr .cr-btn{padding:3px 11px !important;font-size:.64rem !important;margin-bottom:0 !important}
+#page-cr .cr-actions .cr-btn{margin-bottom:0 !important}
+#page-cr .cr-table td .btn-row-edit,#page-cr .cr-table td .btn-row-del{padding:2px 4px !important}
+#page-cr .cr-empty{padding:12px !important}
+/* Request type (under Client name) in orange */
+#page-cr .cr-table tbody td:nth-child(3) .cr-sub{color:#ea580c !important;font-weight:800 !important;letter-spacing:.2px}
 </style>
 <script>
 /* Frozen table header: auto-align to the very top of the scroll area (no gap, no rows showing above it) */
