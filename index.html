@@ -485,6 +485,17 @@ const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzLrnx5cLKn1jP1W4sEK
     return window._invFinalizeDevices([], [], ticket, byName);
   };
 
+  // READ-ONLY live feed of the Inventory Report data (used by the Technician Task > "My Device" tab).
+  // Nothing in here writes to the database, so technicians can never add / edit / remove a device from it.
+  window._invWatch = function(onData, onErr) {
+    return onValue(ref(_invDb, 'inventory'), snap => {
+      try { onData(snap.val() || {}); } catch(e) { console.error(e); }
+    }, err => {
+      console.error('[my device] inventory watch failed -', err && (err.code || err.message) || err);
+      try { onErr && onErr(err); } catch(e) {}
+    });
+  };
+
   window._fbDeleteFiber = async function(firebaseKey) {
     try {
       await remove(ref(db, 'fiberTeamTickets/' + firebaseKey));
@@ -11722,6 +11733,23 @@ button {
             background: rgba(13,148,136,0.9);
         }
 
+        /* ── MY DEVICE tab ── */
+        .tab-badge.dev-badge { background: rgba(180,83,9,0.95); }
+        .md-pills { display:flex; gap:6px; flex-wrap:wrap; }
+        .md-pill { border:1px solid rgba(100,116,139,.35); background:#fff; color:#334155; font-family:'Outfit',sans-serif; font-weight:700; font-size:0.68rem; padding:6px 12px; border-radius:20px; cursor:pointer; display:inline-flex; align-items:center; gap:6px; }
+        .md-pill.active { background:var(--grad-navtab); color:#fff; border-color:transparent; }
+        .md-pill .md-cnt { background:rgba(15,23,42,.10); border-radius:10px; padding:0 7px; font-size:0.62rem; }
+        .md-pill.active .md-cnt { background:rgba(255,255,255,.22); }
+        .md-chip { display:inline-block; padding:2px 9px; border-radius:12px; font-size:0.62rem; font-weight:700; font-family:'Outfit',sans-serif; white-space:nowrap; }
+        .md-chip.prov { background:#fef3c7; color:#92400e; }
+        .md-chip.done { background:#ccfbf1; color:#0f766e; }
+        .md-chip.ret  { background:#e0e7ff; color:#3730a3; }
+        .md-chip.link { background:#fce7f3; color:#9d174d; }
+        .md-filters { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 4px; }
+        .md-filters select, .md-filters input { padding:8px 10px; border:1px solid rgba(148,163,184,.6); border-radius:8px; font-size:0.78rem; font-family:'Poppins',sans-serif; min-width:150px; flex:1; max-width:260px; }
+        #mdTable td { font-size:0.74rem; vertical-align:middle; }
+        #mdTable .md-sub { color:#64748b; font-size:0.66rem; }
+
         /* ── SECTION VISIBILITY ── */
         .dashboard-section { display: none; }
         .dashboard-section.active { display: block; }
@@ -12757,6 +12785,30 @@ html body table .glass-all.glass-all,html body table .glass-del.glass-del{-webki
             </div>
         </div>
 <!-- SECTION: ATM Contact -->
+<!-- SECTION: My Device (read-only; fed live from Inventory Report) -->
+<div class="dashboard-section" id="section-mydevice">
+    <div class="card">
+        <div class="section-header-row">
+            <div class="card-title" style="color:var(--amber-light);"><i class="fas fa-microchip"></i> MY DEVICE</div>
+            <div class="md-pills">
+                <button type="button" class="md-pill active" id="mdPillCur" onclick="mdSetView('current')"><i class="fas fa-box-open"></i> In My Hand <span class="md-cnt" id="mdCurCount">0</span></button>
+                <button type="button" class="md-pill" id="mdPillHist" onclick="mdSetView('history')"><i class="fas fa-clock-rotate-left"></i> History Log</button>
+            </div>
+        </div>
+        <div class="tech-view-info" id="mdInfo" style="display:flex;"><i class="fas fa-lock"></i> <span id="mdInfoText">Read-only. Devices are assigned by engineers from Inventory Report. A device leaves this list only when Inventory marks it Done or Returned — the history log always stays.</span></div>
+        <div class="md-filters">
+            <select id="mdTechFilter" onchange="mdRender()" style="display:none;"><option value="">All Technicians</option></select>
+            <input type="text" id="mdSearch" placeholder="Search serial / device / ticket / client" oninput="mdRender()">
+        </div>
+        <div class="table-scroll-wrap">
+            <table id="mdTable" style="min-width:620px;">
+                <thead></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
 <div class="dashboard-section" id="section-atm">
     <div class="card" style="border-top:3px solid #b45309;">
         <div class="card-title" style="color:#b45309;"><i class="fas fa-credit-card"></i> ATM CONTACT</div>
@@ -13064,6 +13116,12 @@ html body table .glass-all.glass-all,html body table .glass-del.glass-del{-webki
         <span class="tab-badge done-badge" id="completedNavBadge" style="display:none;">0</span>
         <div class="tab-icon tab-icon-done"><i class="fas fa-check-circle"></i></div>
         <span class="tab-label">Done</span>
+    </button>
+
+<button class="tab-item" id="tab-mydevice" onclick="showSection('mydevice')" style="position:relative;">
+        <span class="tab-badge dev-badge" id="myDeviceNavBadge" style="display:none;">0</span>
+        <div class="tab-icon" style="color:#fcd34d;"><i class="fas fa-microchip"></i></div>
+        <span class="tab-label">My Device</span>
     </button>
 
 <button class="tab-item" id="tab-atm" onclick="showSection('atm')">
@@ -13426,9 +13484,182 @@ if (leaveNoticeEl) leaveNoticeEl.style.display = isLeaveAdmin ? 'none' : 'flex';
         requestNotificationPermission();
 loadAtmEntries();
 loadLeaveEntries();
+        try { mdStart(); } catch(e) { console.error(e); }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // MY DEVICE — read-only view of the devices an engineer "Provided" to a technician in Inventory Report.
+    //  • Current list = live from Inventory (status "Provided" + technician name). Technicians have NO delete / edit control.
+    //  • When Inventory marks the device Done or Returned it disappears from the current list automatically,
+    //    but every step stays in Inventory's serialLog, so it remains visible in the History Log below.
+    // ═══════════════════════════════════════════════════════════════════
+    const MD_SKIP = ['unassigned','deleted','done','serialLog','lan_data','_version'];
+    let _mdUnsub = null, _mdData = null, _mdErr = false, _mdView = 'current', _mdRetry = null;
+
+    function mdEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+    function mdCap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
+    function mdNorm(s) { return String(s || '').trim().toLowerCase(); }
+    function mdIsTech() { return !!currentUser && currentUser.role === 'technician'; }
+    function mdFmt(iso) {
+        const d = new Date(iso);
+        if (!iso || isNaN(d)) return { date: '—', time: '—' };
+        const z = { timeZone: 'Asia/Dhaka' };
+        return {
+            date: d.toLocaleDateString('en-GB', Object.assign({ day: '2-digit', month: 'short', year: 'numeric' }, z)),
+            time: d.toLocaleTimeString('en-US', Object.assign({ hour: '2-digit', minute: '2-digit', hour12: true }, z))
+        };
+    }
+    function mdArr(v) { return Array.isArray(v) ? v : Object.values(v || {}); }
+
+    // Which technician does this serialLog entry talk about?
+    function mdEntryTech(e) {
+        if (!e || typeof e !== 'object') return '';
+        const d = String(e.detail || ''); let m;
+        if (e.action === 'Provided')      { m = /^Provided to (.+?) by /i.exec(d); return m ? m[1].trim() : ''; }
+        if (e.action === 'Ticket Linked') { m = /^Provided to (.+?) from /i.exec(d) || /^Moved from .+? to (.+?) and /i.exec(d); return m ? m[1].trim() : ''; }
+        if (e.action === 'Returned')      { m = /^(?:Auto-returned|Returned) from (.+?) to /i.exec(d); return m ? m[1].trim() : ''; }
+        if (e.action === 'Done')          { m = /Tech: (.+?)(?:, Client:|$)/i.exec(d); return (m && m[1].trim() !== '—') ? m[1].trim() : ''; }
+        return '';
+    }
+    function mdMyNames() { return mdIsTech() ? [mdNorm(currentUser.name), mdNorm(currentUser.username)] : null; }
+
+    function mdCollectCurrent() {
+        const data = _mdData || {}, logs = data.serialLog || {}, me = mdMyNames(), out = [];
+        Object.keys(data).forEach(k => {
+            if (MD_SKIP.indexOf(k) !== -1) return;
+            const list = data[k]; if (!list || typeof list !== 'object') return;
+            Object.keys(list).forEach(i => {
+                const it = list[i];
+                if (!it || typeof it !== 'object' || !it.serial || it.status !== 'Provided' || !it.tech) return;
+                const t = mdNorm(it.tech);
+                if (me && me.indexOf(t) === -1) return;
+                // exact moment this technician received it = latest Provided / Ticket-Linked log naming him
+                let at = it.date || '';
+                const arr = mdArr(logs[it.serial]);
+                for (let x = arr.length - 1; x >= 0; x--) {
+                    const e = arr[x];
+                    if (e && (e.action === 'Provided' || e.action === 'Ticket Linked') && mdNorm(mdEntryTech(e)) === t) { at = e.date || at; break; }
+                }
+                out.push({ name: it.name || '', brand: it.brand || '', serial: String(it.serial), tech: String(it.tech).trim(),
+                           eng: mdCap(k), at: at, ticket: it.ticket || '', client: it.client || '', remarks: it.remarks || '' });
+            });
+        });
+        out.sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+        return out;
+    }
+
+    function mdCollectHistory() {
+        const data = _mdData || {}, logs = data.serialLog || {}, me = mdMyNames(), names = {}, out = [];
+        Object.keys(data).forEach(k => {
+            if (MD_SKIP.indexOf(k) !== -1) return;
+            const list = data[k]; if (!list || typeof list !== 'object') return;
+            Object.keys(list).forEach(i => { const it = list[i]; if (it && it.serial) names[it.serial] = it.name || ''; });
+        });
+        mdArr(data.done).forEach(it => { if (it && it.serial && !names[it.serial]) names[it.serial] = it.name || ''; });
+        Object.keys(logs).forEach(serial => {
+            mdArr(logs[serial]).forEach(e => {
+                const t = mdEntryTech(e); if (!t) return;
+                if (me && me.indexOf(mdNorm(t)) === -1) return;
+                out.push({ serial: serial, name: names[serial] || '', action: e.action, tech: t, detail: e.detail || '', by: e.by || '', date: e.date || '' });
+            });
+        });
+        out.sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
+        return out.slice(0, 600);
+    }
+
+    function mdStart() {
+        mdStop();
+        const go = () => {
+            try {
+                if (!parent || typeof parent._invWatch !== 'function') { _mdRetry = setTimeout(go, 1500); return; }
+                _mdUnsub = parent._invWatch(d => { _mdData = d; _mdErr = false; mdRefresh(); },
+                                            () => { _mdErr = true; mdRefresh(); });
+            } catch (e) { _mdRetry = setTimeout(go, 3000); }
+        };
+        go();
+    }
+    function mdStop() {
+        if (_mdRetry) { clearTimeout(_mdRetry); _mdRetry = null; }
+        if (_mdUnsub) { try { _mdUnsub(); } catch (e) {} _mdUnsub = null; }
+        _mdData = null; _mdErr = false;
+        const b = document.getElementById('myDeviceNavBadge'); if (b) b.style.display = 'none';
+    }
+    function mdRefresh() {
+        if (!currentUser) return;
+        const n = mdCollectCurrent().length;
+        const b = document.getElementById('myDeviceNavBadge');
+        if (b) { b.textContent = n; b.style.display = n > 0 ? 'block' : 'none'; }
+        const c = document.getElementById('mdCurCount'); if (c) c.textContent = n;
+        const sec = document.getElementById('section-mydevice');
+        if (sec && sec.classList.contains('active')) mdRender();
+    }
+    function mdSetView(v) {
+        _mdView = v;
+        document.getElementById('mdPillCur').classList.toggle('active', v === 'current');
+        document.getElementById('mdPillHist').classList.toggle('active', v === 'history');
+        mdRender();
+    }
+
+    function mdRender() {
+        const table = document.getElementById('mdTable'); if (!table || !currentUser) return;
+        const thead = table.querySelector('thead'), tbody = table.querySelector('tbody');
+        const isTech = mdIsTech();
+        const sel = document.getElementById('mdTechFilter');
+        const q = mdNorm((document.getElementById('mdSearch') || {}).value);
+        if (sel) sel.style.display = isTech ? 'none' : '';
+        const info = document.getElementById('mdInfoText');
+        if (info) info.textContent = isTech
+            ? 'Read-only. Devices are assigned to you by engineers from Inventory Report. A device leaves this list only when Inventory marks it Done or Returned — the history log always stays.'
+            : 'Read-only view of every device currently Provided to technicians. A device leaves this list only when Inventory marks it Done or Returned — the history log always stays.';
+
+        if (_mdErr && !_mdData) { thead.innerHTML = ''; tbody.innerHTML = '<tr><td align="center" style="padding:20px;color:#be123c;font-size:0.8rem;"><i class="fas fa-triangle-exclamation"></i> Inventory data load kora jachhe na — internet check kore abar try korun.</td></tr>'; return; }
+        if (!_mdData) { thead.innerHTML = ''; tbody.innerHTML = '<tr><td align="center" style="padding:20px;color:#64748b;font-size:0.8rem;"><i class="fas fa-spinner fa-pulse"></i> Loading devices...</td></tr>'; return; }
+
+        const cur = mdCollectCurrent(), hist = mdCollectHistory();
+        // technician filter (engineer / admin view only)
+        if (sel && !isTech) {
+            const keep = sel.value, names = {};
+            cur.concat(hist).forEach(r => { names[mdNorm(r.tech)] = r.tech; });
+            sel.innerHTML = '<option value="">All Technicians</option>' + Object.keys(names).sort().map(n => '<option value="' + mdEsc(n) + '">' + mdEsc(names[n]) + '</option>').join('');
+            sel.value = names[keep] !== undefined ? keep : '';
+        }
+        const tf = (!isTech && sel) ? sel.value : '';
+        const match = r => (!tf || mdNorm(r.tech) === tf) &&
+            (!q || [r.serial, r.name, r.brand, r.ticket, r.client, r.tech, r.eng, r.detail].some(x => mdNorm(x).indexOf(q) !== -1));
+
+        if (_mdView === 'current') {
+            const rows = cur.filter(match);
+            thead.innerHTML = '<tr><th>#</th><th>Device</th><th>Serial</th>' + (isTech ? '' : '<th>Technician</th>') + '<th>Assigned By (Engineer)</th><th>Date</th><th>Time</th><th>Ticket / Client</th></tr>';
+            tbody.innerHTML = rows.length === 0
+                ? '<tr><td colspan="' + (isTech ? 7 : 8) + '" align="center" style="padding:20px;color:#64748b;font-size:0.8rem;"><i class="fas fa-inbox"></i> No device in hand</td></tr>'
+                : rows.map((r, n) => {
+                    const f = mdFmt(r.at);
+                    return '<tr><td>' + (n + 1) + '</td>' +
+                        '<td><b>' + mdEsc(r.name || '—') + '</b>' + (r.brand ? '<br><span class="md-sub">' + mdEsc(r.brand) + '</span>' : '') + '</td>' +
+                        '<td style="font-family:Outfit;font-weight:600;">' + mdEsc(r.serial) + '</td>' +
+                        (isTech ? '' : '<td><span class="badge">' + mdEsc(r.tech) + '</span></td>') +
+                        '<td><span class="badge" style="--chip-color:#4338ca;">' + mdEsc(r.eng) + '</span></td>' +
+                        '<td><b>' + f.date + '</b></td><td style="color:var(--navy-light);font-weight:600;">' + f.time + '</td>' +
+                        '<td>' + (r.ticket ? '<b>' + mdEsc(r.ticket) + '</b>' : '<span class="md-sub">—</span>') + (r.client ? '<br><span class="md-sub">' + mdEsc(r.client) + '</span>' : '') + '</td></tr>';
+                }).join('');
+        } else {
+            const rows = hist.filter(match);
+            const chip = a => a === 'Provided' ? '<span class="md-chip prov">Provided</span>' : a === 'Done' ? '<span class="md-chip done">Done</span>' : a === 'Returned' ? '<span class="md-chip ret">Returned</span>' : '<span class="md-chip link">' + mdEsc(a) + '</span>';
+            thead.innerHTML = '<tr><th>Date</th><th>Time</th><th>Serial</th><th>Device</th>' + (isTech ? '' : '<th>Technician</th>') + '<th>Action</th><th>Details</th></tr>';
+            tbody.innerHTML = rows.length === 0
+                ? '<tr><td colspan="' + (isTech ? 6 : 7) + '" align="center" style="padding:20px;color:#64748b;font-size:0.8rem;"><i class="fas fa-inbox"></i> No history yet</td></tr>'
+                : rows.map(r => {
+                    const f = mdFmt(r.date);
+                    return '<tr><td><b>' + f.date + '</b></td><td>' + f.time + '</td>' +
+                        '<td style="font-family:Outfit;font-weight:600;">' + mdEsc(r.serial) + '</td><td>' + mdEsc(r.name || '—') + '</td>' +
+                        (isTech ? '' : '<td><span class="badge">' + mdEsc(r.tech) + '</span></td>') +
+                        '<td>' + chip(r.action) + '</td><td style="text-align:left;">' + mdEsc(r.detail) + (r.by ? '<br><span class="md-sub">by ' + mdEsc(r.by) + '</span>' : '') + '</td></tr>';
+                }).join('');
+        }
     }
 
     function logout() {
+        try { mdStop(); } catch(e) {}
         currentUser = null;
         document.documentElement.classList.remove('daily-fit');
         clearSession();
@@ -14434,6 +14665,7 @@ loadLeaveEntries();
         if (tabItem) tabItem.classList.add('active');
 
         if (name === 'duty') dutyInit();
+        if (name === 'mydevice') { try { mdRender(); } catch(e) {} }
         dailyFit(); requestAnimationFrame(dailyFit);
 
         if (name === 'summary') {
