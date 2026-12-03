@@ -17264,6 +17264,7 @@ html body button[onclick*="delDev("]:hover,html body button[onclick*="delDone("]
 <__S_OPEN__>
 /* FIX: stale local copy (old Sheets/July data) must never be merged back into Firebase. One time per browser:
    keep the old copy aside (inv7_stale_copy, used by the recovery below) and start from Firebase's live data. */
+var _currentUser = null; /* declared early: renderAll() runs at init, before the login script below */
 (function(){try{
   if(localStorage.getItem('inv7_fix_dec3'))return;
   var o={inv7:localStorage.getItem('inv7'),base:localStorage.getItem('inv7_base'),dirty:localStorage.getItem('inv7_dirty'),at:Date.now()};
@@ -17434,7 +17435,7 @@ const ENGS_DEFAULT=['rupchan','amit','tamim','reserved'];
 function getEngineers(){
   try{
     const saved=localStorage.getItem('inv_engineers');
-    if(saved){const arr=JSON.parse(saved); if(Array.isArray(arr)&&arr.length) return arr;}
+    if(saved){const arr=JSON.parse(saved).filter(x=>typeof x==='string'&&x.trim()); if(Array.isArray(arr)&&arr.length) return arr;}
   }catch(e){}
   return [...ENGS_DEFAULT];
 }
@@ -17517,6 +17518,7 @@ const NON_ENG_PAGES=['all','done','deleted-view','manage','radio'];
 // Called when the engineers list changes — either locally (admin action) or via Firebase sync from another device
 function applyEngineersUpdate(newList){
   const prevEngs = ENGS;
+  if(Array.isArray(newList)) newList = newList.filter(x=>typeof x==='string'&&x.trim());
   ENGS = Array.isArray(newList) && newList.length ? newList : getEngineers();
   ensureEngKeys();
   if(typeof renderEngTabs==='function') renderEngTabs();
@@ -18413,12 +18415,12 @@ function sq(){
 }
 function e(t){return String(t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function hl(t,q){if(!q)return e(t);return e(t).replace(new RegExp('('+q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','gi'),'<mark>$1</mark>');}
-function cap(s){return s.charAt(0).toUpperCase()+s.slice(1);}
+function cap(s){s=String(s==null?'':s);return s.charAt(0).toUpperCase()+s.slice(1);}
 
 // ── RENDER ────────────────────────────────────────────────────────────
 function renderAll(){
   const tot=ENGS.reduce((s,eng)=>s+(D[eng]||[]).length,0)+(D.unassigned||[]).length+(D.done||[]).length;
-  ENGS.forEach(eng=>document.getElementById('b-'+eng).textContent=(D[eng]||[]).length);
+  ENGS.forEach(eng=>{const _b=document.getElementById('b-'+eng); if(_b) _b.textContent=(D[eng]||[]).length;});
   document.getElementById('b-done').textContent=(D.done||[]).length;
   document.getElementById('b-all').textContent=tot;
   document.getElementById('b-un').textContent=(D.unassigned||[]).length;
@@ -18448,7 +18450,9 @@ const dvBadge=document.getElementById('b-deleted-view');
   ENGS.forEach(eng=>{
     const engColor=engColorFor(eng);
     const ENG_ICON=`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${engColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-right:6px;"><circle cx="12" cy="8" r="4" fill="${engColor}22"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/><path d="M15.5 6.5 C16.5 5 18 5.5 18.5 7"/></svg>`;
-    const page = document.getElementById('page-'+eng);
+    let page = document.getElementById('page-'+eng);
+    if(!page){ try{ renderEngPages(); }catch(_){} page = document.getElementById('page-'+eng); }
+    if(!page) return;
 
     const existingSearch = page.querySelector('.eng-search');
     const prevSearch = existingSearch ? existingSearch.value : '';
@@ -19463,7 +19467,9 @@ renderEngPages();
 
 setSyncIndicator('idle');
 document.getElementById('tab-manage').style.display='none';
-go('all');
+/* run after ALL scripts have loaded (canAct, _currentUser etc. are defined in later scripts) */
+(function(){ var _go=function(){ try{ go('all'); }catch(err){ console.error(err); } };
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',_go); else _go(); })();
 
 if(_savedUrl){
   pullFromSheets(true).then(()=>{startPolling();});
@@ -19609,7 +19615,7 @@ const DEFAULT_PASSWORDS = {
   reserved:  'reserved@123'
 };
 
-let _currentUser = null;
+/* _currentUser is declared earlier (var) */
 
 (function restoreSession(){
   const saved = localStorage.getItem('inv_session');
