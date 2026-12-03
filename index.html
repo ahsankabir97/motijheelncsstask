@@ -6161,7 +6161,7 @@ function setRtDoneRange(which,val){
   renderFiberTeamTickets();
 }
 // Serials of the devices given with a ticket, shown under the technician's name
-function rtDevLines(t){
+function rtDevLines(t, hideTicket){
   const dv0=t && t.devices;
   if(!dv0 || !dv0.length) return '';
   // Returned (unused) devices are not shown — only the devices actually used stay visible
@@ -6169,7 +6169,7 @@ function rtDevLines(t){
   if(!dv.length) return '';
   return '<div class="rt-devs">'+dv.map(x=>x.returned
     ? '<span class="rt-dev rt-dev-ret" title="'+escapeHtml((x.name?x.name+' — ':'')+'Not used, returned to In-Hand')+'">'+escapeHtml(x.serial)+'<span class="rt-ret-tag">Return</span></span>'
-    : '<span class="rt-dev" title="'+escapeHtml(x.name||'')+'"><i class="fas fa-box"></i> '+escapeHtml(x.serial)+'</span>').join('')+'</div>'+(t.tki?'<div class="rt-dev-tk">'+escapeHtml(t.tki)+'</div>':'');
+    : '<span class="rt-dev" title="'+escapeHtml(x.name||'')+'"><i class="fas fa-box"></i> '+escapeHtml(x.serial)+'</span>').join('')+'</div>'+(t.tki&&!hideTicket?'<div class="rt-dev-tk">'+escapeHtml(t.tki)+'</div>':'');
 }
 function renderFiberTeamTickets(){
   const all = window.fiberTeamTickets || [];
@@ -6239,7 +6239,7 @@ function renderFiberTeamTickets(){
           <td>${t.contact||'—'}</td>
           <td class="rt-area-cell" data-address="${escapeHtml(t.address)}" data-client="${escapeHtml(formatClientCodeNamePlain(t.clientCode, t.clientName))}" data-contact="${escapeHtml(t.contact)}" style="cursor:pointer;color:var(--blue);font-weight:700" title="Click to see address">${t.area?escapeHtml(toTitleCase(t.area)):'—'}<i class="fas fa-map-marker-alt" style="font-size:.55rem;margin-left:4px;opacity:.55"></i></td>
           <td style="color:var(--blue);font-weight:700">${t.assignEng||'—'}</td>
-          <td><span class="rt-tech-wrap"><span>${t.assignTech||'—'}</span>${Number(t.id)>1e12?`<span class="rt-assign-at-sm">${formatDoneAt(Math.floor(Number(t.id)))}</span>`:''}</span>${rtDevLines(t)}</td>
+          <td><span class="rt-tech-wrap"><span>${t.assignTech||'—'}</span>${Number(t.id)>1e12?`<span class="rt-assign-at-sm">${formatDoneAt(Math.floor(Number(t.id)))}</span>`:''}</span>${rtDevLines(t, true)}</td>
           <td style="white-space:nowrap">
             <div class="rt-action-group" style="vertical-align:middle">
               
