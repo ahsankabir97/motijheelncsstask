@@ -4815,7 +4815,7 @@ function getLeaveEngineerSortKey(uname, u) {
 }
 
 function getLeaveEngineers() {
-  const users = cleanUsers(getUsers()); // skip broken records (no name) that would leave this page blank
+  const users = getUsers();
   return Object.entries(users)
     .filter(([uname]) =>
       LEAVE_ENGINEER_BASE.includes(uname) ||
@@ -6167,32 +6167,9 @@ function rtDevLines(t, hideTicket){
   // Returned (unused) devices are not shown — only the devices actually used stay visible
   const dv=(Array.isArray(dv0)?dv0:Object.values(dv0)).filter(x=>x && !x.returned);
   if(!dv.length) return '';
-  // Compact view: one small chip with the device count — click it to see / copy the serials
-  const list=encodeURIComponent(JSON.stringify(dv.map(x=>[String(x.serial||''),String(x.name||'')])));
-  return '<div class="rt-devs"><span class="rt-dev-chip" data-devs="'+list+'" title="'+escapeHtml(dv.map(x=>x.serial).join(', '))+'" onclick="event.stopPropagation();rtShowDevs(this)"><i class="fas fa-box"></i> '+dv.length+(dv.length>1?' Devices':' Device')+' <i class="fas fa-caret-down"></i></span></div>'
-    +(t.tki&&!hideTicket?'<div class="rt-dev-tk">'+escapeHtml(t.tki)+'</div>':'');
-}
-// Small floating list of serials under the chip; click a serial to copy it
-function rtShowDevs(chip){
-  const old=document.getElementById('rt-dev-pop');
-  if(old){ const same=old._chip===chip; old._close(); if(same) return; }
-  const pop=document.createElement('div'); pop.id='rt-dev-pop'; pop._chip=chip;
-  pop.innerHTML=JSON.parse(decodeURIComponent(chip.getAttribute('data-devs'))).map((d,i)=>
-    '<div class="rt-dp-row" data-sn="'+encodeURIComponent(d[0])+'" title="Click to copy"><b>'+(i+1)+'. '+escapeHtml(d[0])+'</b><i class="far fa-copy"></i>'+(d[1]?'<small>'+escapeHtml(d[1])+'</small>':'')+'</div>').join('');
-  document.body.appendChild(pop);
-  const r=chip.getBoundingClientRect();
-  pop.style.left=Math.max(8,Math.min(r.left+r.width/2-pop.offsetWidth/2, window.innerWidth-pop.offsetWidth-8))+'px';
-  pop.style.top=(r.bottom+4+pop.offsetHeight>window.innerHeight ? Math.max(8,r.top-pop.offsetHeight-4) : r.bottom+4)+'px';
-  const out=e=>{ if(!pop.contains(e.target) && !chip.contains(e.target)) pop._close(); };
-  const esc=e=>{ if(e.key==='Escape') pop._close(); };
-  const moved=e=>{ if(!pop.contains(e.target)) pop._close(); };
-  pop._close=()=>{ pop.remove(); document.removeEventListener('click',out,true); document.removeEventListener('keydown',esc); window.removeEventListener('scroll',moved,true); };
-  document.addEventListener('click',out,true); document.addEventListener('keydown',esc); window.addEventListener('scroll',moved,true);
-  pop.addEventListener('click',e=>{
-    const row=e.target.closest('.rt-dp-row'); if(!row) return;
-    const sn=decodeURIComponent(row.getAttribute('data-sn'));
-    if(navigator.clipboard) navigator.clipboard.writeText(sn).then(()=>toast('📋 Copied: '+sn),()=>toast('❌ Copy failed'));
-  });
+  return '<div class="rt-devs">'+dv.map(x=>x.returned
+    ? '<span class="rt-dev rt-dev-ret" title="'+escapeHtml((x.name?x.name+' — ':'')+'Not used, returned to In-Hand')+'">'+escapeHtml(x.serial)+'<span class="rt-ret-tag">Return</span></span>'
+    : '<span class="rt-dev" title="'+escapeHtml(x.name||'')+'"><i class="fas fa-box"></i> '+escapeHtml(x.serial)+'</span>').join('')+'</div>'+(t.tki&&!hideTicket?'<div class="rt-dev-tk">'+escapeHtml(t.tki)+'</div>':'');
 }
 function renderFiberTeamTickets(){
   const all = window.fiberTeamTickets || [];
@@ -17035,8 +17012,8 @@ html body button[onclick*="delDev("]:hover,html body button[onclick*="delDone("]
           <div class="card bk-card">
             <div class="bk-ico rs">♻️</div>
             <div class="bk-ttl">Restore Backup</div>
-            <div class="bk-sub">Load a .json backup or an exported Excel</div>
-            <input id="bkFile" type="file" accept=".json,application/json,.xlsx" onchange="onBackupFileChosen(this)">
+            <div class="bk-sub">Load a saved .json file</div>
+            <input id="bkFile" type="file" accept=".json,application/json" onchange="onBackupFileChosen(this)">
             <label for="bkFile" class="bk-btn" style="margin:0;">📂 Choose File</label>
             <div id="bkFileName">No file chosen</div>
             <div id="bkPreview" style="font-size:11.5px;"></div>
@@ -18164,137 +18141,6 @@ function _bkHtml(snap){
    +'<div>📦 Unassigned: <b>'+st.un+'</b> &nbsp;|&nbsp; ✅ Done: <b>'+st.dn+'</b> &nbsp;|&nbsp; 🗑 Deleted: <b>'+st.dl+'</b></div>'
    +'<div>🔎 Serial history entries: <b>'+st.serials+'</b> &nbsp;|&nbsp; 🔌 LAN history records: <b>'+st.lanHist+'</b></div>';
 }
-// ── PARTIAL BACKUP / RESTORE via Excel export ─────────────────────────
-// The exported Excel carries a hidden sheet holding the exact records of the selected sections.
-// Restoring it ADDS the missing records of those sections only; LAN (stock quantities) is replaced.
-const BK_XL_SHEET='_RestoreData';
-function bkPartialData(ids){
-  const has=id=>ids.includes(id);
-  const out={app:BACKUP_APP, partial:true, format:1, createdAt:new Date().toISOString(), lists:{}, serialLog:{}};
-  ENGS.forEach(en=>{ if(has('all')||has(en)) out.lists[en]=_fbClean(D[en]||[]); });
-  if(has('all')||has('unassigned')) out.lists.unassigned=_fbClean(D.unassigned||[]);
-  if(has('all')||has('done')) out.lists.done=_fbClean(D.done||[]);
-  if(has('deleted')) out.lists.deleted=_fbClean(D.deleted||[]);
-  Object.values(out.lists).forEach(arr=>arr.forEach(it=>{
-    const log=it&&it.serial&&(D.serialLog||{})[it.serial]; if(log) out.serialLog[it.serial]=_fbClean(log);
-  }));
-  if(has('lan')){ out.lan=_fbClean(getLAN()); out.lanCustomItems=_fbClean(getLanCustomItems()); }
-  return out;
-}
-function bkAttachRestoreSheet(wb, ids){
-  // pure ASCII, split into pieces because one Excel cell holds at most 32767 characters
-  const txt=JSON.stringify(bkPartialData(ids)).replace(/[\u007f- _]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
-  const rows=[]; for(let i=0;i<txt.length;i+=30000) rows.push(['|'+txt.slice(i,i+30000)+'|']);
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), BK_XL_SHEET);
-  wb.Workbook={Sheets:wb.SheetNames.map(n=>({Hidden:n===BK_XL_SHEET?1:0}))};
-}
-function bkReadWorkbook(wb){
-  const ws=wb.Sheets[BK_XL_SHEET];
-  if(!ws) throw new Error('Ei Excel file e restore data nai. Export button theke notun kore Excel download korun.');
-  let snap;
-  try{ snap=JSON.parse(XLSX.utils.sheet_to_json(ws,{header:1}).map(r=>String(r[0]||'').slice(1,-1)).join('')); }
-  catch(x){ throw new Error('Excel file er restore data noshto hoye geche.'); }
-  if(!snap || snap.app!==BACKUP_APP || !snap.partial || !snap.lists || typeof snap.lists!=='object' || Object.values(snap.lists).some(a=>!Array.isArray(a))) throw new Error('Eta ei system er Excel backup na.');
-  return snap;
-}
-// What would be added / skipped, compared with the data that is live right now (changes nothing)
-function bkPartialPlan(snap){
-  const norm=v=>String(v||'').trim().toUpperCase();
-  const active=[...ENGS,'unassigned','done'];
-  const ids=new Set(), serials=new Set();
-  active.forEach(k=>(D[k]||[]).forEach(it=>{ if(it.id) ids.add(it.id); if(it.serial) serials.add(norm(it.serial)); }));
-  const delKey=it=>(it.id||norm(it.serial))+'|'+(it._deletedAt||'');
-  const delHave=new Set((D.deleted||[]).map(delKey));
-  const fileActive=new Set();   // a device can be in only one engineer / unassigned list
-  const rows=[], missing=[];
-  const order=Object.keys(snap.lists).sort((a,b)=>(a==='done'?1:0)-(b==='done'?1:0));
-  order.forEach(k=>{
-    if(k!=='deleted' && !active.includes(k)){ missing.push(k); return; }
-    const add=[]; let skip=0;
-    snap.lists[k].forEach(it=>{
-      if(!it || typeof it!=='object') return;
-      const sn=norm(it.serial);
-      let dup;
-      if(k==='deleted'){ dup=delHave.has(delKey(it)); delHave.add(delKey(it)); }
-      else{
-        dup=(it.id&&ids.has(it.id)) || (sn&&serials.has(sn)) || (sn&&k!=='done'&&fileActive.has(sn));
-        if(!dup){ if(it.id) ids.add(it.id); if(sn&&k!=='done') fileActive.add(sn); }
-      }
-      if(dup) skip++; else add.push(it);
-    });
-    rows.push({key:k, add:add, skip:skip});
-  });
-  return {rows:rows, missing:missing, added:rows.reduce((s,r)=>s+r.add.length,0)};
-}
-function bkPartialText(snap, plan){
-  const label=k=>k==='done'?'Done List':k==='deleted'?'Deleted Items':cap(k);
-  const lines=plan.rows.map(r=>label(r.key)+': '+r.add.length+' ta notun, '+r.skip+' ta age thekei ache');
-  if(snap.lan) lines.push('LAN Equipment: stock o history file er data diye replace hobe');
-  if(plan.missing.length) lines.push('User nai, tai baad: '+plan.missing.map(cap).join(', '));
-  return lines;
-}
-function onPartialFileChosen(f){
-  const box=document.getElementById('bkPreview'), btn=document.getElementById('bkRestoreBtn');
-  const fail=m=>{ box.innerHTML='<span style="color:var(--red);font-weight:700;">❌ '+e(m)+'</span>'; };
-  if(typeof XLSX==='undefined'){ fail('Excel library load hoyni, internet check korun'); return; }
-  const rd=new FileReader();
-  rd.onload=()=>{
-    let snap; try{ snap=bkReadWorkbook(XLSX.read(new Uint8Array(rd.result),{type:'array'})); }catch(x){ fail(x.message); return; }
-    const plan=bkPartialPlan(snap), can=plan.added>0 || !!snap.lan;
-    window._bkPending=can?snap:null;
-    box.innerHTML='<div style="font-weight:700;">'+e(new Date(snap.createdAt).toLocaleString())+'</div>'
-      +bkPartialText(snap,plan).map(l=>'<div>'+e(l)+'</div>').join('')
-      +(can?'':'<div style="font-weight:700;">Notun kichu add korar nai.</div>');
-    btn.style.display=can?'':'none';
-  };
-  rd.onerror=()=>fail('File poRte problem hoyechhe.');
-  rd.readAsArrayBuffer(f);
-}
-async function restorePartialBackup(snap){
-  const plan=bkPartialPlan(snap);
-  if(!confirm('Excel backup restore korben?\n\n'+bkPartialText(snap,plan).join('\n')+'\n\nBaki shob data jemon ache temon thakbe.')) return;
-  const btn=document.getElementById('bkRestoreBtn'); if(btn){ btn.disabled=true; btn.textContent='Restoring…'; }
-  try{
-    // safety copy of what is live right now (abort if this fails)
-    const stamp=Date.now();
-    await fbWrite('inventory_backups/before-restore-'+stamp,{at:stamp,data:_fbClean(D),lan_data:_fbClean(getLAN())});
-    const fresh=bkPartialPlan(snap);      // data may have changed while we waited
-    if(!D.serialLog) D.serialLog={};
-    fresh.rows.forEach(r=>{
-      if(!r.add.length) return;
-      D[r.key]=(D[r.key]||[]).concat(_fbClean(r.add));
-      if(r.key==='deleted') return;
-      r.add.forEach(it=>{
-        const sn=String(it.serial||'');
-        if(!sn || /[.#$\[\]\/]/.test(sn)) return;
-        if(!D.serialLog[sn] && snap.serialLog && snap.serialLog[sn]) D.serialLog[sn]=_fbClean(snap.serialLog[sn]);
-        logSerial(sn,'Restored','Restored from Excel backup');
-      });
-    });
-    if(snap.lan){
-      const custom=[...getLanCustomItems()];
-      (snap.lanCustomItems||[]).forEach(x=>{ if(!custom.some(y=>JSON.stringify(y)===JSON.stringify(x))) custom.push(x); });
-      saveLanCustomItems(custom); refreshLanOthersItems();
-      const lan=_fbClean(snap.lan);
-      localStorage.setItem('lan_data',JSON.stringify(lan));
-      window._lanBase=_fbClean(lan);
-      await fbWrite('lan_data',lan);
-    }
-    save();
-    renderAll(); if(window._lanActive && typeof renderLAN==='function') renderLAN();
-    renderBackupPanel();
-    document.getElementById('bkFile').value=''; document.getElementById('bkPreview').innerHTML=''; window._bkPending=null;
-    document.getElementById('bkFileName').textContent='No file chosen';
-    if(btn) btn.style.display='none';
-    toast('✅ Restore complete — '+fresh.added+' ta item add hoyeche'+(snap.lan?', LAN update hoyeche':''));
-  }catch(err){
-    console.error('Excel restore failed',err);
-    toast('❌ Restore fail hoyeche: '+((err&&(err.code||err.message))||err));
-  }finally{
-    if(btn){ btn.disabled=false; btn.textContent='♻️ Restore'; }
-  }
-}
-
 function renderBackupPanel(){
   const el=document.getElementById('bkCurrent'); if(!el) return;
   el.innerHTML='<div style="font-weight:700;margin-bottom:2px;">Ekhon-kar data:</div>'+_bkHtml(_bkSnapshot());
@@ -18325,7 +18171,6 @@ function onBackupFileChosen(inp){
   window._bkPending=null; if(btn) btn.style.display='none';
   if(_currentUser!=='admin'){ authError(); inp.value=''; return; }
   const f=inp.files&&inp.files[0]; const fnEl=document.getElementById('bkFileName'); if(fnEl) fnEl.textContent=f?f.name:'No file chosen'; if(!f){ box.innerHTML=''; return; }
-  if(/\.xlsx$/i.test(f.name)){ onPartialFileChosen(f); return; }
   const rd=new FileReader();
   rd.onload=()=>{
     let snap; try{ snap=JSON.parse(rd.result); }catch(x){ box.innerHTML='<span style="color:var(--red);font-weight:700;">❌ File ta poRa jay nai (valid .json na).</span>'; return; }
@@ -18342,7 +18187,6 @@ async function restoreBackup(){
   if(_currentUser!=='admin'){authError();return;}
   const snap=window._bkPending; if(!snap){ toast('⚠️ Age ekta backup file select korun'); return; }
   if(!(window._firebaseReady && window._fbConnected!==false)){ toast('⚠️ Internet/Firebase connected na — restore kora jabe na'); return; }
-  if(snap.partial) return restorePartialBackup(snap);
   const st=_bkStats(snap);
   if(!confirm('Backup ('+new Date(snap.createdAt).toLocaleString()+') restore korben?\n\nEkhon-kar shob inventory data replace hoye backup er data hobe ('+st.total+' item). Sobar screen e change dekha jabe.\n(Ekhon-kar data Firebase e safety copy hishebe rakha hobe.)')) return;
   if(st.total===0 && !confirm('Ei backup e kono equipment item nai. Restore korle inventory faka hoye jabe. Tobuo continue?')) return;
@@ -20539,7 +20383,6 @@ function exportSelectedXLSX(ids){
     }
   });
   const d=new Date(), ds=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-  bkAttachRestoreSheet(wb, ids);
   XLSX.writeFile(wb,'Inventory_Export_'+ds+'.xlsx');
   toast('📗 Excel export complete');
 }
@@ -21893,14 +21736,6 @@ html body .btn-row-del.btn-row-del.btn-row-del i,html body .btn-row-del.btn-row-
 html body .btn-row-del.btn-row-del.btn-row-del::before{content:'';display:block;width:13px;height:13px;background:url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='white'%20stroke-width='2.3'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpolyline%20points='3%206%205%206%2021%206'/%3E%3Cpath%20d='M19%206l-1%2014a2%202%200%200%201-2%202H8a2%202%200%200%201-2-2L5%206'/%3E%3Cpath%20d='M10%2011v6'/%3E%3Cpath%20d='M14%2011v6'/%3E%3Cpath%20d='M9%206V4a1%201%200%200%201%201-1h4a1%201%200%200%201%201%201v2'/%3E%3C/svg%3E") center/contain no-repeat}
 html body .btn-row-del.btn-row-del.btn-row-del:hover,html body .btn-row-del.btn-row-del.btn-row-del:active{filter:brightness(1.1) saturate(1.1);background:linear-gradient(180deg,rgba(255,255,255,.45) 0%,rgba(255,255,255,.08) 48%,rgba(255,255,255,0) 52%),linear-gradient(180deg,#ff6b6b 0%,#e11d2e 100%) !important;transform:none !important}
 /* Ticket id under the device: a little bigger and bold */
-.rt-dev-chip{display:inline-flex;align-items:center;gap:4px;margin-top:2px;padding:1px 8px;border-radius:999px;border:1px solid #fdba74;background:#fff7ed;color:#9a3412;font-size:.68rem;font-weight:800;line-height:1.5;cursor:pointer;white-space:nowrap}
-.rt-dev-chip:hover{background:#ffedd5}
-#rt-dev-pop{position:fixed;z-index:10040;min-width:190px;max-width:min(320px,92vw);max-height:260px;overflow:auto;background:#fff;border:1px solid #bfdbfe;border-radius:10px;box-shadow:0 12px 30px rgba(15,23,42,.25);padding:4px;text-align:left}
-#rt-dev-pop .rt-dp-row{display:grid;grid-template-columns:1fr auto;column-gap:10px;align-items:center;padding:5px 8px;border-radius:7px;cursor:pointer}
-#rt-dev-pop .rt-dp-row:hover{background:#eff6ff}
-#rt-dev-pop b{font-size:.8rem;color:#0f4c81}
-#rt-dev-pop i{font-size:.72rem;color:#64748b}
-#rt-dev-pop small{grid-column:1/-1;font-size:.66rem;font-weight:600;color:#64748b}
 .rt-dev-tk{text-align:center;margin-top:3px;font-size:.74rem;font-weight:900;letter-spacing:.3px;color:#1a3a8f;line-height:1.2}
 .da-tag{font-size:.72rem !important;font-weight:900 !important}
 </style>
