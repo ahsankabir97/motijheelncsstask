@@ -2897,7 +2897,7 @@ html body #da-overlay #da-box .da-btn.go{background:linear-gradient(135deg,#22c5
         </div>
       </div>
       <div id="page-runningtask" class="rt-embedded" style="display:flex;flex-direction:column;margin-top:12px">
-      <div class="form-card" style="padding:14px 18px;margin-bottom:12px">
+      <div class="form-card" style="padding:14px 18px;margin-bottom:12px;display:none !important">
         <div class="page-header" style="margin-bottom:0">
           <div class="page-ttl"><i class="fas fa-tasks"></i>Running Task</div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -5520,17 +5520,21 @@ function daStockKeys(){
   const own=daOwnStockKey();
   return own ? [own] : [];
 }
+function daProvidedVisible(){
+  const keys=daStockKeys();
+  return DA.inv.filter(x=>x.status==='Provided' && x.tech && keys.indexOf(String(x.eng).toLowerCase())!==-1);
+}
 function daVisible(){
   const keys=daStockKeys();
   return DA.inv.filter(x=>x.status==='IN-Hand' && keys.indexOf(String(x.eng).toLowerCase())!==-1);
 }
 function _daCap(x){ x=String(x||''); return x.charAt(0).toUpperCase()+x.slice(1); }
 function _daRow(x,tech,s){
-  const used=false; // only free (In-Hand) devices are listed
+  const used=!!x.tech && x.status==='Provided'; // Provided devices are listed but locked (cannot be assigned)
   return '<label class="da-row'+(used?' used':'')+'" data-q="'+escapeHtml((x.serial+' '+x.name+' '+x.eng+' '+x.tech).toLowerCase())+'">'
     +'<input type="checkbox" data-tech="'+escapeHtml(tech)+'" data-serial="'+escapeHtml(x.serial)+'"'+(s.picked[x.serial]?' checked':'')+((used||!tech)?' disabled':'')+'>'
     +'<span class="da-sn">'+escapeHtml(x.serial)+'</span>'
-    +(used?'<span class="da-tag">Ticket '+escapeHtml(x.ticket)+'</span>':'')
+    +(used?'<span class="da-tag">With '+escapeHtml(x.tech)+(x.ticket?' · Ticket '+escapeHtml(x.ticket):'')+'</span>':'')
     +'<span class="da-nm">'+escapeHtml(x.name)+'</span></label>';
 }
 function daRenderDevices(){
@@ -5554,10 +5558,14 @@ function daRenderDevices(){
         // One section per stock holder (Admin: Amit, Tamim, Reserved — Amit/Tamim: own), free devices only
         const vis=daVisible(), sections=[];
         daStockKeys().forEach(k=>{ const l=vis.filter(x=>String(x.eng).toLowerCase()===k); if(l.length) sections.push({title:'In Hand — '+_daCap(k), items:l}); });
+        // Devices already Provided to a technician: shown (grouped by technician) but locked
+        const provAll=daProvidedVisible(), provTechs=[];
+        provAll.forEach(x=>{ if(provTechs.indexOf(x.tech)===-1) provTechs.push(x.tech); });
+        provTechs.sort().forEach(t=>{ sections.push({title:'Provided — '+t, items:provAll.filter(x=>x.tech===t), locked:true}); });
         if(!sections.length) list='<div class="da-empty">No device available'+(daIsAdmin()||daOwnStockKey()?(noTech?' in your name':' for '+escapeHtml(tech)):' for your account')+' in Inventory Report</div>';
         else list=(noTech?'<div class="da-hint">Select a technician above to give devices</div>':'')+'<input class="da-search" type="text" placeholder="🔍 Search serial / item..." oninput="daFilter(this)">'
           +'<div class="da-list">'+sections.map(sec=>
-            (sec.title?'<div class="da-sec">'+escapeHtml(sec.title)+' ('+sec.items.length+')</div>':'')
+            (sec.title?'<div class="da-sec'+(sec.locked?' da-sec-locked':'')+'">'+escapeHtml(sec.title)+' ('+sec.items.length+')</div>':'')
             +sec.items.map(x=>_daRow(x,tech,s)).join('')).join('')+'</div>';
       }
     }
@@ -12210,7 +12218,24 @@ html.daily-fit #dailySchedTable td .duty-sel { height:calc(var(--ds-row,44px) - 
 header,.bottom-tab-bar{background-image:
  repeating-linear-gradient(45deg,rgba(255,255,255,.05) 0 1px,transparent 1px 7px),
  linear-gradient(135deg,#0f172a 0%,#123a52 55%,#0f5c52 100%) !important;}
-</style></head>
+</style>
+<style id="perf-table-buttons">
+/* big tables: no blur layer per button (hundreds of backdrop-filter layers = blank/unpainted table) */
+html body table .glass-all.glass-all,html body table .glass-del.glass-del{-webkit-backdrop-filter:none !important;backdrop-filter:none !important;}
+#completedTable tbody tr{content-visibility:auto;contain-intrinsic-size:auto 49px;}
+</style><style id="compact-completed">
+/* Completed card: compact header + filters (Total sits in the header row) */
+#section-completed .card.card-completed{padding:8px 12px 10px !important;}
+#section-completed .section-header-row{margin-bottom:6px !important;gap:6px !important;}
+#section-completed .section-header-row .card-title{font-size:.78rem !important;}
+#section-completed #completedTaskCount{display:inline-flex;align-items:center;gap:5px;font-family:'Outfit',sans-serif;font-size:.66rem;font-weight:700;color:var(--amber);background:rgba(146,64,14,.10);border:1px solid rgba(146,64,14,.25);border-radius:7px;padding:3px 9px;margin:0;}
+#section-completed #completedTaskCountNum{font-size:.8rem;font-weight:900;color:var(--amber);}
+#section-completed .filter-row{gap:6px !important;margin-bottom:6px !important;}
+#section-completed .filter-row .search-box{padding:4px 8px !important;font-size:.68rem !important;min-width:110px !important;height:28px;}
+#section-completed .filter-row span{font-size:.58rem !important;}
+#section-completed .section-header-row .btn-done,#section-completed .section-header-row .btn-delete-mode,#section-completed .section-header-row .btn-confirm-delete{padding:4px 10px !important;font-size:.58rem !important;}
+</style>
+</head>
 <body>
 <__S_OPEN__>(function(){
  if(window.__glassInit)return;window.__glassInit=1;
@@ -12691,6 +12716,7 @@ header,.bottom-tab-bar{background-image:
                 <div class="section-header-row">
                     <div class="card-title" style="color:var(--teal);"><i class="fas fa-check-circle"></i> COMPLETED</div>
                     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+    <div id="completedTaskCount"><i class="fas fa-list-check"></i> Total: <span id="completedTaskCountNum">0</span></div>
     <button class="btn-done" id="downloadPdfBtn" onclick="downloadCompletedPDF()" style="display:none;padding:6px 12px;font-size:0.60rem;">
         <i class="fas fa-file-pdf"></i> PDF
     </button>
@@ -12718,10 +12744,6 @@ header,.bottom-tab-bar{background-image:
                         <option>Nahid</option>
                         <option>Fahim</option>
                     </select>
-                </div>
-
-                <div id="completedTaskCount" style="margin-bottom:10px;font-family:'Outfit',sans-serif;font-size:0.75rem;font-weight:700;color:var(--amber);background:rgba(146,64,14,0.10);border:1px solid rgba(146,64,14,0.25);border-radius:8px;padding:7px 14px;display:inline-flex;align-items:center;gap:7px;">
-                    <i class="fas fa-list-check"></i> Total: <span id="completedTaskCountNum" style="font-size:1rem;font-weight:900;color:var(--amber);">0</span>
                 </div>
 
                 <div class="table-scroll-wrap">
@@ -13619,12 +13641,17 @@ loadLeaveEntries();
         if (countEl) countEl.textContent = filtered.length;
 
         const cb = document.querySelector('#completedTable tbody');
+        // PERFORMANCE: show 100 rows at a time (1600+ rows with glass buttons made the browser stop painting the table)
+        const _sig = [sv, svTo, st].join('|');
+        if (window._cmpSig !== _sig) { window._cmpSig = _sig; window._cmpLimit = 100; }
+        const shown = filtered.slice(0, window._cmpLimit || 100);
+        window.showMoreCompleted = function(){ window._cmpLimit = (window._cmpLimit || 100) + 200; renderAll(); };
         const inDeleteModeCompleted = window._deleteModeCompleted || false;
 
         // ── CHANGED: Area column now shows clickable badge with address popup ──
         cb.innerHTML = filtered.length === 0
     ? '<tr><td colspan="9" align="center" style="padding:20px;color:#64748b;font-size:0.8rem;"><i class="fas fa-inbox"></i> No Completed Tasks</td></tr>'
-    : filtered.map(t => {
+    : shown.map(t => {
         const inDC = inDeleteModeCompleted ? `<td><input type="checkbox" class="delete-checkbox completed-del-cb" value="${t.id}" onchange="toggleSelectId(window._selCompleted,this)" ${window._selCompleted.has(String(t.id))?'checked':''}></td>` : '';
         const safeAddr = escJsStr(t.address);
         const safeCcn  = escJsStr(t.clientCodeName);
@@ -13639,7 +13666,7 @@ loadLeaveEntries();
         <td data-label="By">${t.assignedBy||'—'}</td>
         <td data-label="Status">Done</td>
         <td data-label="Edit">${currentUser.username === 'admin' ? `<button class="btn-edit" onclick="openEditModalCompleted(${t.id})" title="Edit"><i class="fas fa-pen"></i></button>` : '—'}</td></tr>`;
-    }).join('');
+    }).join('') + (filtered.length > shown.length ? '<tr><td colspan="10" style="text-align:center;padding:12px;"><button class="btn-done" onclick="showMoreCompleted()"><i class="fas fa-angles-down"></i> Show more (' + (filtered.length - shown.length) + ' remaining)</button></td></tr>' : '');
 
         renderSummary();
     }
@@ -15781,8 +15808,8 @@ tbody td{padding:5px 8px;vertical-align:middle;text-align:center;font-weight:600
 .ab.d:hover{background:var(--teal);color:#fff;}
 .ab.x{color:var(--red);border-color:rgba(198,40,40,.2);background:rgba(198,40,40,.05);}
 .ab.x:hover{background:#c62828;color:#fff;border-color:#c62828;}
-.ab.p{color:var(--orange);border-color:rgba(239,108,0,.2);background:rgba(239,108,0,.06);}
-.ab.p:hover{background:var(--orange);color:#fff;border-color:var(--orange);}
+.ab.p{color:#1f4fb2;border-color:rgba(31,79,178,.25);background:rgba(31,79,178,.07);}
+.ab.p:hover{background:#1f4fb2;color:#fff;border-color:#1f4fb2;}
 .ab.r{color:var(--teal);border-color:rgba(0,119,182,.2);background:rgba(0,119,182,.06);}
 .ab.r:hover{background:var(--teal);color:#fff;border-color:var(--teal);}
 .ab.restore{color:#16a34a;border-color:rgba(22,163,74,.25);background:rgba(22,163,74,.07);}
@@ -15939,9 +15966,9 @@ tbody td{padding:5px 8px;vertical-align:middle;text-align:center;font-weight:600
 }
 
 mark{background:rgba(59,130,246,.2);color:var(--accent);border-radius:2px;padding:0 1px;font-weight:800;}
-tr.provided-highlight,tr.provided-highlight td{background:#bfd9ff !important;}
-tr.provided-highlight td:first-child{box-shadow:inset 5px 0 0 #2563eb !important;}
-tr.provided-highlight:hover,tr.provided-highlight:hover td{background:#a8cbff !important;}
+tr.provided-highlight,tr.provided-highlight td{background:#e3f6e8 !important;}
+tr.provided-highlight td:first-child{box-shadow:inset 5px 0 0 #16a34a !important;}
+tr.provided-highlight:hover,tr.provided-highlight:hover td{background:#d3f0dc !important;}
 ::-webkit-scrollbar{width:5px;height:5px;}
 ::-webkit-scrollbar-track{background:rgba(221,232,248,.5);}
 ::-webkit-scrollbar-thumb{background:var(--border2);border-radius:3px;}
@@ -16684,10 +16711,10 @@ button::before,button::after,.ab::before,.ab::after{animation:none !important;}
 #engPagesContainer tbody tr:not(.provided-highlight):hover,
 #engPagesContainer tbody tr:not(.provided-highlight):hover td{background:#f3f8ff !important;}
 #engPagesContainer tbody tr.provided-highlight,
-#engPagesContainer tbody tr.provided-highlight td{background:#bfd9ff !important;}
+#engPagesContainer tbody tr.provided-highlight td{background:#e3f6e8 !important;}
 #engPagesContainer tbody tr.provided-highlight:hover,
-#engPagesContainer tbody tr.provided-highlight:hover td{background:#a8cbff !important;}
-#engPagesContainer tbody tr.provided-highlight td:first-child{box-shadow:inset 5px 0 0 #2563eb !important;}
+#engPagesContainer tbody tr.provided-highlight:hover td{background:#d3f0dc !important;}
+#engPagesContainer tbody tr.provided-highlight td:first-child{box-shadow:inset 5px 0 0 #16a34a !important;}
 
 </style>
 <style id="del-icons-search">
@@ -16709,6 +16736,15 @@ html body button[onclick*="delDev("]:hover,html body button[onclick*="delDone("]
 .pg-search,#unSearch,#sb,.eng-search{color:#14265e !important;-webkit-text-fill-color:#14265e;}
 .pg-search::placeholder,#unSearch::placeholder{color:#7a8fb5 !important;-webkit-text-fill-color:#7a8fb5;opacity:1;}
 #page-done .sw,#page-deleted-view .sw{display:flex;align-items:center;gap:8px;}
+</style>
+<style id="inv-prov-tweaks">
+/* Inventory Report: Provided row tweaks */
+html body .ab.ab-shift-sm{padding:2px 6px !important;font-size:.58rem !important;min-height:0 !important;height:auto !important;line-height:1.3 !important;border-radius:6px !important;}
+html body td.ts.ts-prov,html body td.ts.ts-prov *,html body tr.provided-highlight td.ts,html body tr.provided-highlight td.ts *,html body tr[data-status="Provided"] td.ts,html body tr[data-status="Provided"] td.ts *{color:#ef6c00 !important;}
+html body .ab.r{color:#ef6c00 !important;border-color:rgba(239,108,0,.3) !important;background:rgba(239,108,0,.08) !important;}
+html body .ab.r:hover{background:#ef6c00 !important;color:#fff !important;border-color:#ef6c00 !important;}
+html body .ab.p{color:#1f4fb2 !important;}
+html body .ab.p:hover{color:#fff !important;}
 </style>
 </head>
 <body>
@@ -18317,16 +18353,16 @@ const dvBadge=document.getElementById('b-deleted-view');
       <tbody>${items.map((it,i)=>`<tr data-status="${it.status}" class="${it.status==='Provided'?'provided-highlight':''}">
         <td class="tm">${i+1}</td>
         <td class="tn">${hl(it.name,engQ)}</td>
-        <td class="ts" style="font-weight:700;cursor:pointer;" title="Click = copy • Double-click = history" onclick="event.stopPropagation();copySerial('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,engQ)}${it.ticket&&it.status==='Provided'?`<div class="tk-sub" title="Linked ticket${it.client?' · '+e(it.client):''}">${hl(it.ticket,engQ)}</div>`:''}</td>
+        <td class="ts${it.status==='Provided'?' ts-prov':''}" style="font-weight:700;cursor:pointer;" title="Click = copy • Double-click = history" onclick="event.stopPropagation();copySerial('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,engQ)}${it.ticket&&it.status==='Provided'?`<div class="tk-sub" title="Linked ticket${it.client?' · '+e(it.client):''}">${hl(it.ticket,engQ)}</div>`:''}</td>
         <td><span class="status ${it.status==='IN-Hand'?'si':it.status==='Done'?'sd':'sp'}">${it.status}</span></td>
         <td class="tm">${e(it.tech||'—')}</td>
         <td class="tt">${fd(it.date)}${(it.date&&it.status==='Provided')?`<div class="tt-time" style="font-size:10px !important;font-weight:800 !important;color:#c2410c !important;line-height:1.1 !important;margin-top:1px;font-family:'Exo 2',sans-serif !important">${new Date(it.date).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:true})}</div>`:''}</td>
         <td class="tm">${e(it.remarks||'')}</td>
         <td><div class="ar">
           ${canDoActions&&it.status==='IN-Hand'?`<button class="ab p" onclick="event.stopPropagation();authGuard('provide','${eng}',()=>openProvModal('${eng}','${it.id}'))">↗ Provide</button>`:''}
-          ${_currentUser==='admin'?`<button class="ab" style="background:linear-gradient(135deg,#7c3aed,#a78bfa);color:#fff;" onclick="event.stopPropagation();openShiftModal('${eng}','${it.id}')">🔀 Shift</button>`:''}
           ${canDoActions&&it.status!=='Done'?`<button class="ab d" onclick="event.stopPropagation();authGuard('done','${eng}',()=>openDM('${eng}','${it.id}'))">✅ Done</button>`:''}
           ${canDoActions&&it.status!=='IN-Hand'?`<button class="ab r" onclick="event.stopPropagation();authGuard('return','${eng}',()=>returnIH('${eng}','${it.id}'))">↩ Return</button>`:''}
+          ${_currentUser==='admin'?`<button class="ab ab-shift-sm" style="background:linear-gradient(135deg,#7c3aed,#a78bfa);color:#fff;" onclick="event.stopPropagation();openShiftModal('${eng}','${it.id}')">🔀 Shift</button>`:''}
           ${(canDoActions&&_currentUser==='admin')?`<button class="ab x" onclick="event.stopPropagation();authGuard('delete','${eng}',()=>delDev('${eng}','${it.id}'))">🗑</button>`:''}
         </div></td>
       </tr>`).join('')}</tbody></table>`;
@@ -21774,5 +21810,28 @@ html body .btn-row-del.btn-row-del.btn-row-del:hover,html body .btn-row-del.btn-
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind);else bind();
 })();
 </script>
+
+<style id="prov-green-theme">
+/* Provided rows: light greenish background; "Provided" pill stays orange; "Provide" button text blue */
+html body tr.provided-highlight,html body tr.provided-highlight td,
+html body #engPagesContainer tbody tr.provided-highlight,html body #engPagesContainer tbody tr.provided-highlight td{background:#e3f6e8 !important;}
+html body tr.provided-highlight:hover,html body tr.provided-highlight:hover td,
+html body #engPagesContainer tbody tr.provided-highlight:hover,html body #engPagesContainer tbody tr.provided-highlight:hover td{background:#d3f0dc !important;}
+html body tr.provided-highlight td:first-child,html body #engPagesContainer tbody tr.provided-highlight td:first-child{box-shadow:inset 5px 0 0 #16a34a !important;}
+html body table tbody tr[data-status="Provided"],html body table tbody tr[data-status="Provided"] td{background:#e3f6e8 !important;}
+html body table tbody tr[data-status="Provided"]:hover,html body table tbody tr[data-status="Provided"]:hover td{background:#d3f0dc !important;}
+html body table tbody tr[data-status="Provided"] td:first-child{box-shadow:inset 5px 0 0 #16a34a !important;}
+html body .ab.ab-shift-sm{padding:2px 6px !important;font-size:.58rem !important;min-height:0 !important;height:auto !important;line-height:1.3 !important;border-radius:6px !important;}
+html body td.ts.ts-prov,html body td.ts.ts-prov *,html body tr.provided-highlight td.ts,html body tr.provided-highlight td.ts *,html body tr[data-status="Provided"] td.ts,html body tr[data-status="Provided"] td.ts *{color:#ef6c00 !important;}
+html body tr.provided-highlight .ab.r,html body tr[data-status="Provided"] .ab.r,html body .ab.r{color:#ef6c00 !important;border-color:rgba(239,108,0,.3) !important;background:rgba(239,108,0,.08) !important;}
+html body .ab.r:hover{background:#ef6c00 !important;color:#fff !important;border-color:#ef6c00 !important;}
+html body .ab.p{color:#1f4fb2 !important;}
+html body .ab.p:hover{color:#fff !important;}
+/* Device assign popup: locked (already provided) devices */
+html body #da-overlay #da-box .da-row.used{opacity:.6;background:#f1f5f9 !important;cursor:not-allowed;}
+html body #da-overlay #da-box .da-row.used input{cursor:not-allowed;}
+html body #da-overlay #da-box #da-devs .da-sec.da-sec-locked{background:linear-gradient(90deg,#e2e8f0 0%,#f1f5f9 100%) !important;color:#475569 !important;border-left:4px solid #94a3b8 !important;}
+html body #da-overlay #da-box .da-row.used .da-tag{background:#e2e8f0 !important;color:#475569 !important;border-color:#cbd5e1 !important;}
+</style>
 </body>
 </html>
