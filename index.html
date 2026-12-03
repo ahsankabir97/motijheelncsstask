@@ -28,7 +28,7 @@
 <!-- FIREBASE -->
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-  import { getDatabase, ref, push, onValue, remove, set, get, onDisconnect, update } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+  import { getDatabase, ref, push, onValue, remove, set, get, onDisconnect, update, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyAUoyHQ8f53OjLbYZCDQpVNmtwlk2Wov0c",
@@ -344,6 +344,147 @@ const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzLrnx5cLKn1jP1W4sEK
     }
   };
 
+
+  // ===== DEVICE ASSIGN: connection to the Inventory Report database (separate Firebase project) =====
+  const _invApp = initializeApp({
+    apiKey: "AIzaSyDemX_T3bzB4-ONiCMTEoJOMP-JphJR_H0",
+    authDomain: "link3-motijheel-inventory.firebaseapp.com",
+    databaseURL: "https://link3-motijheel-inventory-default-rtdb.firebaseio.com",
+    projectId: "link3-motijheel-inventory",
+    storageBucket: "link3-motijheel-inventory.firebasestorage.app",
+    messagingSenderId: "9224551617",
+    appId: "1:9224551617:web:a19f5abeb41f6f532f6840"
+  }, 'inventory-link');
+  const _invDb = getDatabase(_invApp);
+  const _INV_SKIP = ['unassigned','deleted','done','serialLog','lan_data','_version'];
+  // Every device an engineer has "Provided" to a technician (status Provided + tech name set)
+  window._invLoadProvided = async function() {
+    const snap = await get(ref(_invDb, 'inventory'));
+    const data = snap.val() || {};
+    const out = [];
+    Object.keys(data).forEach(k => {
+      if (_INV_SKIP.indexOf(k) !== -1) return;
+      const list = data[k];
+      if (!list || typeof list !== 'object') return;
+      Object.keys(list).forEach(i => {
+        const it = list[i];
+        if (it && typeof it === 'object' && it.serial && ((it.status === 'Provided' && it.tech) || it.status === 'IN-Hand')) {
+          out.push({ serial: String(it.serial), name: it.name || '', tech: it.status === 'Provided' ? String(it.tech).trim() : '', eng: k,
+                     status: it.status, ticket: it.status === 'Provided' ? (it.ticket || '') : '', client: it.status === 'Provided' ? (it.client || '') : '', date: it.date || '' });
+        }
+      });
+    });
+    return out;
+  };
+  // Links the chosen serials to the ticket inside the Inventory Report (ticket + client are filled, serial history updated).
+  // The device stays "Provided" to the same technician — so the later "Done" popup in Inventory Report is pre-filled.
+  window._invLinkDevices = async function(links, byName) {
+    const res = await runTransaction(ref(_invDb, 'inventory'), cur => {
+      if (cur == null) return cur;
+      let n = 0;
+      links.forEach(L => {
+        Object.keys(cur).forEach(k => {
+          if (_INV_SKIP.indexOf(k) !== -1) return;
+          const list = cur[k];
+          if (!list || typeof list !== 'object') return;
+          Object.keys(list).forEach(i => {
+            const it = list[i];
+            if (it && typeof it === 'object' && it.serial === L.serial && it.status === 'IN-Hand') {
+              const prevStatus = it.status, prevTech = it.tech || '';
+              if (prevStatus === 'IN-Hand' || String(prevTech).trim().toLowerCase() !== String(L.tech).trim().toLowerCase()) {
+                it.status = 'Provided'; it.tech = L.tech; it.date = new Date().toISOString();
+              }
+              it.ticket = L.ticket; it.client = L.client; n++;
+              if (!/[.#$\[\]\/]/.test(L.serial)) {
+                if (!cur.serialLog || typeof cur.serialLog !== 'object') cur.serialLog = {};
+                const lg = Array.isArray(cur.serialLog[L.serial]) ? cur.serialLog[L.serial] : Object.values(cur.serialLog[L.serial] || {});
+                lg.push({ date: new Date().toISOString(), action: 'Ticket Linked',
+                          detail: (prevStatus === 'IN-Hand' ? 'Provided to ' + L.tech + ' from ' + k + ' (In-Hand) and ' : (String(prevTech).trim().toLowerCase() !== String(L.tech).trim().toLowerCase() ? 'Moved from ' + prevTech + ' to ' + L.tech + ' and ' : '')) + 'assigned to ticket ' + L.ticket + ' (' + L.client + ') — Tech: ' + L.tech + ', Engineer: ' + (L.eng || '—'),
+                          by: byName || 'unknown' });
+                cur.serialLog[L.serial] = lg;
+              }
+            }
+          });
+        });
+      });
+      if (!n) return;            // nothing matched -> abort, no write
+      cur._version = Date.now(); // makes the Inventory Report adopt this change on every open screen
+      return cur;
+    });
+    return !!(res && res.committed);
+  };
+
+  // On Done: Used devices -> moved to the Inventory "Done" list; Returned devices -> back to the engineer's In-Hand (ticket cleared)
+  window._invFinalizeDevices = async function(used, returned, ticket, byName) {
+    const cap = x => String(x||'').charAt(0).toUpperCase() + String(x||'').slice(1);
+    const res = await runTransaction(ref(_invDb, 'inventory'), cur => {
+      if (cur == null) return cur;
+      let n = 0;
+      const log = (serial, action, detail) => {
+        if (/[.#$\[\]\/]/.test(serial)) return;
+        if (!cur.serialLog || typeof cur.serialLog !== 'object') cur.serialLog = {};
+        const lg = Array.isArray(cur.serialLog[serial]) ? cur.serialLog[serial] : Object.values(cur.serialLog[serial] || {});
+        lg.push({ date: new Date().toISOString(), action: action, detail: detail, by: byName || 'unknown' });
+        cur.serialLog[serial] = lg;
+      };
+      const find = serial => {
+        for (const k of Object.keys(cur)) {
+          if (_INV_SKIP.indexOf(k) !== -1) continue;
+          const list = cur[k];
+          if (!list || typeof list !== 'object') continue;
+          for (const i of Object.keys(list)) {
+            const it = list[i];
+            if (it && typeof it === 'object' && it.serial === serial && it.status === 'Provided') return { k, i, it, list };
+          }
+        }
+        return null;
+      };
+      (used || []).forEach(d => {
+        const f = find(d.serial); if (!f) return;
+        if (Array.isArray(f.list)) f.list.splice(Number(f.i), 1); else delete f.list[f.i];
+        const doneArr = Array.isArray(cur.done) ? cur.done : Object.values(cur.done || {});
+        doneArr.unshift({ id: Date.now().toString(36) + Math.random().toString(36).substr(2, 5), name: f.it.name || '', brand: f.it.brand || '',
+          serial: f.it.serial, client: ticket.clientCode || f.it.client || '', ticket: ticket.tki || f.it.ticket || '', tech: ticket.assignTech || f.it.tech || '',
+          engineer: cap(f.k), remarks: f.it.remarks || '', date: new Date().toISOString() });
+        cur.done = doneArr; n++;
+        log(d.serial, 'Done', 'Marked Done — Tech: ' + (ticket.assignTech || '—') + ', Client: ' + (ticket.clientCode || '—') + ', Ticket: ' + (ticket.tki || '—'));
+      });
+      (returned || []).forEach(d => {
+        const f = find(d.serial); if (!f) return;
+        const prevTech = f.it.tech || 'technician';
+        f.it.status = 'IN-Hand'; f.it.tech = ''; f.it.ticket = ''; f.it.client = ''; f.it.date = new Date().toISOString(); n++;
+        log(d.serial, 'Returned', 'Returned from ' + prevTech + ' to ' + cap(f.k) + ' (In-Hand) — Ticket ' + (ticket.tki || '—') + ' completed without this device');
+      });
+      // Safety net: any device still "Provided" under THIS ticket + technician that was not marked Used goes back to In-Hand automatically
+      const usedSet = new Set((used || []).map(d => String(d.serial)));
+      const tk = String(ticket.tki || '').trim().toUpperCase(), tech = String(ticket.assignTech || '').trim().toLowerCase();
+      if (tk) {
+        Object.keys(cur).forEach(k => {
+          if (_INV_SKIP.indexOf(k) !== -1) return;
+          const list = cur[k];
+          if (!list || typeof list !== 'object') return;
+          Object.keys(list).forEach(i => {
+            const it = list[i];
+            if (!it || typeof it !== 'object' || it.status !== 'Provided' || usedSet.has(String(it.serial))) return;
+            if (String(it.ticket || '').trim().toUpperCase() !== tk) return;
+            if (tech && String(it.tech || '').trim().toLowerCase() !== tech) return;
+            const prevTech = it.tech || 'technician';
+            it.status = 'IN-Hand'; it.tech = ''; it.ticket = ''; it.client = ''; it.date = new Date().toISOString(); n++;
+            log(it.serial, 'Returned', 'Auto-returned from ' + prevTech + ' to ' + cap(k) + ' (In-Hand) — Ticket ' + (ticket.tki || '—') + ' completed without using this device');
+          });
+        });
+      }
+      if (!n) return;
+      cur._version = Date.now();
+      return cur;
+    });
+    return !!(res && res.committed);
+  };
+  // Ticket removed without completing: every device given with it goes back to the engineer's In-Hand
+  window._invReleaseTicket = async function(ticket, byName) {
+    return window._invFinalizeDevices([], [], ticket, byName);
+  };
+
   window._fbDeleteFiber = async function(firebaseKey) {
     try {
       await remove(ref(db, 'fiberTeamTickets/' + firebaseKey));
@@ -389,9 +530,9 @@ const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzLrnx5cLKn1jP1W4sEK
   // This function runs after the form submits successfully once "Done" is pressed —
   // Instead of deleting the record immediately, status='done' + doneAt timestamp is set,
   // so the whole row shows deep orange in Running Task Dashboard until midnight
-  window._fbMarkFiberDone = async function(firebaseKey) {
+  window._fbMarkFiberDone = async function(firebaseKey, extra) {
     try {
-      await update(ref(db, 'fiberTeamTickets/' + firebaseKey), { status: 'done', doneAt: Date.now() });
+      await update(ref(db, 'fiberTeamTickets/' + firebaseKey), Object.assign({ status: 'done', doneAt: Date.now() }, extra || {}));
       return true;
     } catch(e) {
       console.error(e);
@@ -1054,6 +1195,99 @@ td.wal-client{white-space:normal !important;word-break:break-word;overflow-wrap:
 }
 .inv-float-blue{background:linear-gradient(145deg,#5384d3,#2196f3);}
 .inv-float-green{background:linear-gradient(145deg,#047857,#34d399);}
+
+/* ===== Ticket + Device Assign floating page ===== */
+body.da-open .toast{z-index:100002}
+#da-overlay{position:fixed;inset:0;z-index:100000;background:linear-gradient(135deg,rgba(33,150,243,.20),rgba(251,146,60,.16));backdrop-filter:blur(6px) saturate(1.2);-webkit-backdrop-filter:blur(6px) saturate(1.2);display:none;align-items:center;justify-content:center;padding:14px}
+#da-overlay.show{display:flex;animation:daFade .25s ease}
+.fb-assign-bar{padding:8px 16px !important;display:flex;justify-content:center}
+.fb-assign-btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;width:100%;max-width:300px;height:36px;border:none;border-radius:10px;cursor:pointer;color:#fff;font:800 .82rem 'Exo 2',sans-serif;letter-spacing:.3px;background:linear-gradient(135deg,#ea580c 0%,#f97316 55%,#fb923c 100%);border:1px solid rgba(255,255,255,.35);text-shadow:0 1px 2px rgba(124,45,18,.35);box-shadow:0 8px 20px rgba(234,88,12,.42),0 2px 6px rgba(124,45,18,.25),inset 0 1px 0 rgba(255,255,255,.45),inset 0 -2px 0 rgba(124,45,18,.18);transition:transform .15s,box-shadow .15s,filter .15s}
+.fb-assign-btn:hover{transform:translateY(-2px);filter:brightness(1.06);box-shadow:0 12px 26px rgba(234,88,12,.5),0 3px 8px rgba(124,45,18,.28),inset 0 1px 0 rgba(255,255,255,.5),inset 0 -2px 0 rgba(124,45,18,.18)}
+.fb-assign-btn:active{transform:translateY(1px);box-shadow:0 3px 8px rgba(234,88,12,.4),inset 0 2px 4px rgba(124,45,18,.25)}
+@keyframes daFade{from{opacity:0}to{opacity:1}}
+#da-box{width:100%;max-width:980px;max-height:94vh;display:flex;flex-direction:column;background:radial-gradient(circle at 1px 1px,rgba(33,150,243,.16) 1px,transparent 1.4px) 0 0/14px 14px,linear-gradient(145deg,rgba(219,234,254,.88) 0%,rgba(236,244,255,.82) 45%,rgba(255,237,213,.85) 100%);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);border:1px solid rgba(255,255,255,.7);border-radius:16px;overflow:hidden;box-shadow:0 20px 60px rgba(10,20,70,.22);font-family:'Exo 2',sans-serif}
+.da-head{display:flex;align-items:center;gap:10px;padding:13px 18px;background:linear-gradient(135deg,#1a3a8f,#2196f3);color:#fff}
+.da-head h3{margin:0;font-size:.95rem;font-weight:900;letter-spacing:.3px;flex:1}
+.da-x{border:none;background:rgba(255,255,255,.2);color:#fff;width:30px;height:30px;border-radius:8px;cursor:pointer;font-size:.85rem}
+.da-x:hover{background:rgba(255,255,255,.35)}
+.da-body{padding:14px 18px;overflow:auto;flex:1}
+.da-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+.da-grid .da-full{grid-column:1/-1}
+.da-f label{display:block;font-size:.66rem;font-weight:800;color:#475569;margin-bottom:4px;text-transform:uppercase;letter-spacing:.4px}
+.da-f input,.da-f select,.da-f textarea{width:100%;box-sizing:border-box;padding:8px 11px;border:1.5px solid var(--border,#cfd8ea);border-radius:9px;font-size:.82rem;font-family:'Exo 2',sans-serif;color:#14265e;font-weight:600;background:#f8fbff;outline:none}
+.da-f input,.da-f select{height:36px}
+.da-f textarea{resize:vertical;min-height:50px}
+.da-head{padding:12px 22px}.da-head h3{font-size:1.02rem}
+.da-body{padding:12px 22px}
+.da-grid{gap:6px 14px}
+.da-f label{font-size:.62rem;margin-bottom:2px}
+.da-f input,.da-f select,.da-f textarea{font-size:.8rem;padding:5px 11px}
+.da-f input,.da-f select{height:32px}
+.da-f textarea{min-height:40px;height:40px}
+.da-tcard{display:flex;flex-wrap:wrap;align-items:center;column-gap:12px;padding:8px 12px}
+.da-tcard>.da-thead{flex:1 1 auto;order:1;margin:0}
+.da-tcard>.da-yn{order:2;margin:0}
+.da-tcard>.da-search,.da-tcard>.da-list,.da-tcard>.da-empty{order:3;flex:1 1 100%}
+.da-tcard>.da-search{margin-top:6px;height:30px}
+.tt-time,td.tt div.tt-time,#page-all td.tt .tt-time,#doneWrap td.tt .tt-time,#page-radio td.tt .tt-time{margin-top:1px;font-size:10px !important;line-height:1.1;font-weight:800 !important;color:#c2410c !important;font-family:'Exo 2',sans-serif !important;letter-spacing:.2px;white-space:nowrap}
+.da-f input:focus,.da-f select:focus,.da-f textarea:focus{border-color:#2196f3;box-shadow:0 0 0 3px rgba(33,150,243,.15);background:#fff}
+#da-box .eng-row{display:flex;gap:6px;align-items:center}
+#da-box .eng-row select{flex:1}
+#da-devs{margin-top:12px;display:flex;flex-direction:column;gap:10px}
+.da-tcard{border:1.5px solid #cfe0fb;border-radius:12px;background:#f5f9ff;padding:10px 12px}
+.da-thead{display:flex;align-items:center;gap:8px;font-weight:900;color:#14265e;font-size:.85rem}
+.da-thead .da-cnt{margin-left:auto;font-size:.66rem;font-weight:800;background:#fff;border:1px solid #bcd3f7;border-radius:20px;padding:2px 9px;color:#1a3a8f}
+.da-yn{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:.74rem;font-weight:800;color:#334155}
+.da-yn span{margin-right:4px;color:#ea580c;font-weight:900}
+.da-yb{border:1.5px solid #bcd3f7;background:#fff;color:#14265e;font-family:'Exo 2',sans-serif;font-weight:800;font-size:.72rem;padding:5px 16px;border-radius:8px;cursor:pointer}
+.da-yb.on.no{background:#64748b;color:#fff;border-color:transparent}
+.da-yb.on.yes{background:linear-gradient(135deg,#047857,#34d399);color:#fff;border-color:transparent}
+.da-list{margin-top:8px;max-height:clamp(180px,calc(94vh - 505px),560px);overflow:auto;border:1px solid #d6e4fb;border-radius:9px;background:#fff}
+.da-search{width:100%;box-sizing:border-box;margin-top:8px;height:32px;padding:4px 10px;border:1.5px solid #cfe0fb;border-radius:8px;font-size:.76rem;font-family:'Exo 2',sans-serif;outline:none}
+.da-row{display:flex;align-items:center;gap:9px;padding:7px 10px;border-bottom:1px solid #eef3fc;cursor:pointer;font-size:.76rem}
+.da-row:last-child{border-bottom:none}
+.da-row:hover{background:#f0f7ff}
+.da-row.used{opacity:.55;cursor:not-allowed;background:#f8fafc}
+.da-row input{width:16px;height:16px;flex:none;accent-color:#2196f3}
+.da-sn{font-family:'JetBrains Mono',monospace,sans-serif;font-weight:800;color:#0b5394;word-break:break-all}
+.da-nm{color:#475569;font-weight:600;margin-left:auto;text-align:right}
+.da-tag{font-size:.6rem;font-weight:800;background:#fff3e0;color:#b45309;border:1px solid #fdba74;border-radius:6px;padding:1px 6px;white-space:nowrap}
+.da-empty{padding:12px;font-size:.74rem;color:#64748b;font-weight:700;text-align:center}
+.da-foot{display:flex;align-items:center;gap:10px;padding:11px 18px;border-top:1px solid #e3ebf8;background:#f8fbff;flex-wrap:wrap}
+.da-foot{padding:14px 26px}
+#da-box .tech-btn{height:32px;font-size:.8rem}
+.da-status{font-size:.7rem;font-weight:700;color:#475569;flex:1;min-width:140px}
+.da-status a{color:#2196f3;cursor:pointer;text-decoration:underline;margin-left:6px}
+.da-btn{border:none;cursor:pointer;font-family:'Exo 2',sans-serif;font-weight:800;font-size:.78rem;padding:0 18px;height:38px;border-radius:10px}
+.da-btn.cancel{background:#e8eef9;color:#334155}
+.da-btn.go{background:linear-gradient(135deg,#25d366,#128c7e);color:#fff;box-shadow:0 4px 14px rgba(18,140,126,.35)}
+.da-btn:disabled{opacity:.6;cursor:wait}
+@media (max-width:640px){.da-grid{grid-template-columns:1fr}}
+/* ===== Ticket + Device Assign: bigger window, slim header, compact form, textured background ===== */
+#da-overlay{padding:10px;background:rgba(18,36,92,.38) !important;}
+#da-box{max-width:1320px !important;width:98vw !important;max-height:97vh !important;background:linear-gradient(145deg,#e8f1ff 0%,#eef5ff 50%,#fff3e6 100%) !important;}
+#da-box .da-head{padding:6px 16px !important;gap:8px;background:linear-gradient(135deg,#17358a,#2196f3) !important;}
+#da-box .da-head h3{font-size:.9rem !important;}
+#da-box .da-x{width:24px;height:24px;border-radius:7px;font-size:.72rem;}
+#da-box .da-body{padding:8px 16px !important;}
+#da-box .da-grid{grid-template-columns:repeat(12,minmax(0,1fr));gap:4px 10px !important;}
+#da-box .da-grid .da-full{grid-column:1/-1;}
+#da-box .da-f label{font-size:.58rem !important;margin-bottom:1px !important;}
+#da-box .da-f input,#da-box .da-f select{height:28px !important;font-size:.76rem !important;padding:3px 10px !important;}
+#da-box .da-f textarea{height:30px !important;min-height:30px !important;font-size:.76rem !important;padding:4px 10px !important;}
+#da-box .tech-btn{height:28px !important;font-size:.76rem !important;}
+.tech-btn,.tech-btn *,.tech-btn-row .tech-btn{transition:none !important;animation:none !important;}
+html body .tech-btn.glass-all.glass-all{transition:none !important;}
+#da-box .eng-row{gap:5px;}
+#da-box #da-devs{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:8px;margin-top:6px;}
+#da-box .da-tcard{padding:6px 10px !important;}
+#da-box .da-list{max-height:clamp(240px,calc(97vh - 330px),760px) !important;margin-top:5px !important;}
+#da-box .da-row{padding:4px 9px;font-size:.74rem;}
+#da-box .da-search{height:28px !important;margin-top:4px !important;}
+#da-box .da-foot{padding:7px 18px !important;gap:8px;}
+#da-box .da-btn{height:32px;font-size:.74rem;}
+@media (max-width:760px){#da-box .da-grid>*{grid-column:1/-1 !important;}#da-box{width:100vw !important;}}
+
 #page-devices td, #page-wifi td {
   font-size: .78rem !important;
 }
@@ -1832,9 +2066,163 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
 #rt-table thead th,#rt-done-table thead th,
 #rt-table th:nth-child(3),#rt-done-table th:nth-child(3),
 #rt-table thead th:nth-child(3),#rt-done-table thead th:nth-child(3){text-align:center !important;padding-left:8px !important;padding-right:8px !important;vertical-align:middle !important}
+
+#da-devs .da-sec{position:sticky;top:0;padding:6px 10px;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;background:#eef2ff;color:#312e81;border-top:1px solid #e0e7ff}
+#da-devs .da-allchk{display:none}
+
+#rt-tbody .rt-devs,#rt-done-tbody .rt-devs{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;margin-top:4px}
+.rt-dev-ret{font-size:.56rem !important;padding:1px 3px 1px 6px !important;background:#fff7ed !important;color:#9a3412 !important;border:1px solid #fdba74 !important;gap:5px !important}
+.rt-ret-tag{font-size:.52rem;font-weight:800;letter-spacing:.3px;text-transform:uppercase;color:#ea580c;border:1.5px solid #f97316;border-radius:999px;padding:0 5px;line-height:1.5;background:#fff}
+.rt-dev{display:inline-flex;align-items:center;gap:4px;font-size:.62rem;font-weight:700;padding:2px 7px;border-radius:999px;background:#eef2ff;color:#312e81;border:1px solid #c7d2fe;white-space:nowrap}
+#rt-dd-overlay{position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+#rt-dd-overlay .rt-dd-box{background:#fff;border-radius:14px;max-width:460px;width:100%;padding:18px 18px 14px;box-shadow:0 20px 50px rgba(0,0,0,.3);max-height:90vh;overflow:auto}
+#rt-dd-overlay h3{margin:0 0 6px;font-size:1rem;color:#1e1b4b}
+#rt-dd-overlay p{margin:0 0 12px;font-size:.8rem;color:#475569}
+#rt-dd-overlay .rt-dd-row{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #e2e8f0}
+#rt-dd-overlay .rt-dd-sn{flex:1;font-weight:800;color:#0f4c81;font-size:.85rem;display:flex;flex-direction:column;word-break:break-all}
+#rt-dd-overlay .rt-dd-sn small{font-weight:600;color:#64748b;font-size:.68rem}
+#rt-dd-overlay .rt-dd-b{border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:6px 14px;font-weight:700;cursor:pointer;font-size:.8rem}
+#rt-dd-overlay .rt-dd-b.used.on{background:#16a34a;border-color:#16a34a;color:#fff}
+#rt-dd-overlay .rt-dd-b.ret.on{background:#f59e0b;border-color:#f59e0b;color:#fff}
+#rt-dd-overlay .rt-dd-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+#rt-dd-overlay .rt-dd-foot button{border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer}
+#rt-dd-overlay .rt-dd-cancel{background:#e2e8f0;color:#334155}
+#rt-dd-overlay .rt-dd-go{background:linear-gradient(135deg,#2563eb,#3b82f6);color:#fff}
+</style>
+<style id="da-theme">
+/* ===== Ticket + Device Assign window: calm navy / sky / teal palette ===== */
+html body #da-overlay{background:radial-gradient(circle at 20% 15%,rgba(14,165,233,.22),transparent 55%),rgba(10,24,64,.55) !important;}
+html body #da-overlay #da-box{
+  background:linear-gradient(160deg,#f7faff 0%,#eef5ff 52%,#eafaf6 100%) !important;
+  border:1px solid rgba(255,255,255,.85) !important;border-radius:18px !important;
+  box-shadow:0 24px 70px rgba(8,22,60,.45),0 0 0 1px rgba(37,99,235,.12) !important;}
+html body #da-overlay #da-box .da-head{
+  background:linear-gradient(120deg,#0b1f55 0%,#1d4ed8 58%,#0ea5e9 100%) !important;
+  border-bottom:3px solid #14b8a6;padding:8px 18px !important;}
+html body #da-overlay #da-box .da-head h3{color:#fff;letter-spacing:.4px;text-shadow:0 1px 2px rgba(0,0,0,.25);}
+html body #da-overlay #da-box .da-x{background:rgba(255,255,255,.18) !important;border:1px solid rgba(255,255,255,.35) !important;color:#fff !important;}
+html body #da-overlay #da-box .da-x:hover{background:#ef4444 !important;border-color:#ef4444 !important;}
+/* labels + inputs */
+html body #da-overlay #da-box .da-f label{color:#1e3a6e !important;font-weight:800;}
+html body #da-overlay #da-box .da-f input,
+html body #da-overlay #da-box .da-f select,
+html body #da-overlay #da-box .da-f textarea{background:#ffffff !important;border:1.5px solid #c3d6f3 !important;color:#0f2a5c !important;box-shadow:0 1px 3px rgba(30,64,175,.06) !important;}
+html body #da-overlay #da-box .da-f input:focus,
+html body #da-overlay #da-box .da-f select:focus,
+html body #da-overlay #da-box .da-f textarea:focus,
+html body #da-overlay #da-box #da-paste:focus{border-color:#0ea5e9 !important;box-shadow:0 0 0 3px rgba(14,165,233,.20) !important;}
+html body #da-overlay #da-box #da-paste{border:1.5px solid #7dd3fc !important;background:linear-gradient(180deg,#ffffff 0%,#f0f9ff 100%) !important;}
+/* technician buttons */
+html body #da-overlay #da-box .tech-btn{background:#ffffff !important;color:#14346e !important;border:1.5px solid #bcd3f7 !important;box-shadow:0 2px 6px rgba(37,99,235,.10) !important;}
+html body #da-overlay #da-box .tech-btn:hover{background:#e6f2ff !important;border-color:#0ea5e9 !important;}
+html body #da-overlay #da-box .tech-btn.active{background:linear-gradient(135deg,#0ea5e9 0%,#2563eb 100%) !important;color:#fff !important;border-color:#1d4ed8 !important;box-shadow:0 4px 12px rgba(37,99,235,.40) !important;}
+/* device card */
+html body #da-overlay #da-box .da-tcard{background:#ffffff !important;border:1.5px solid #cfe0fb !important;border-radius:14px !important;box-shadow:0 4px 16px rgba(30,64,175,.08) !important;}
+html body #da-overlay #da-box .da-thead{color:#0f2a5c !important;}
+html body #da-overlay #da-box .da-thead .da-cnt{background:#ccfbf1 !important;border:1px solid #5eead4 !important;color:#0f766e !important;}
+html body #da-overlay #da-box .da-search{background:#f5f9ff !important;border:1.5px solid #c3d6f3 !important;color:#0f2a5c !important;}
+html body #da-overlay #da-box .da-list{background:#ffffff !important;border:1px solid #d5e3fa !important;}
+html body #da-overlay #da-box #da-devs .da-sec{background:linear-gradient(90deg,#dbeafe 0%,#e0f2fe 100%) !important;color:#0f2a5c !important;border-top:1px solid #bfdbfe !important;border-left:4px solid #2563eb;font-weight:800;}
+html body #da-overlay #da-box .da-row{background:#ffffff;border-bottom:1px solid #edf3fd !important;}
+html body #da-overlay #da-box .da-row:hover{background:#eef6ff !important;}
+html body #da-overlay #da-box .da-row input{accent-color:#0d9488;}
+html body #da-overlay #da-box .da-sn{color:#0b4a9a !important;}
+html body #da-overlay #da-box .da-nm{color:#475a78 !important;}
+html body #da-overlay #da-box .da-tag{background:#fff7e6 !important;color:#b45309 !important;border-color:#fcd34d !important;}
+/* footer + buttons */
+html body #da-overlay #da-box .da-foot{background:linear-gradient(180deg,#f7fbff 0%,#eaf3ff 100%) !important;border-top:1px solid #cfe0fb !important;}
+html body #da-overlay #da-box .da-status{color:#334e7a !important;}
+html body #da-overlay #da-box .da-status a{color:#0284c7 !important;}
+html body #da-overlay #da-box .da-btn.cancel{background:#ffffff !important;color:#1e3a6e !important;border:1.5px solid #bcd3f7 !important;box-shadow:0 2px 6px rgba(37,99,235,.10) !important;}
+html body #da-overlay #da-box .da-btn.cancel:hover{background:#eef6ff !important;border-color:#0ea5e9 !important;}
+html body #da-overlay #da-box .da-btn.go{background:linear-gradient(135deg,#22c55e 0%,#0f9d6e 100%) !important;color:#fff !important;border:1px solid #0b7d56 !important;box-shadow:0 5px 16px rgba(16,157,110,.42),inset 0 1px 0 rgba(255,255,255,.35) !important;}
 </style>
 </head>
 <body>
+<script>(function(){
+ if(window.__glassInit)return;window.__glassInit=1;
+ var G='html body .glass-all.glass-all';
+ var css=G+'{background:linear-gradient(180deg,rgba(255,255,255,.30) 0%,rgba(255,255,255,.06) 46%,rgba(255,255,255,0) 52%),linear-gradient(180deg,rgb(var(--gc)) 0%,rgb(var(--gd)) 100%) !important;border:1px solid rgba(255,255,255,.38) !important;color:var(--gt,#fff) !important;-webkit-backdrop-filter:blur(10px) saturate(1.5);backdrop-filter:blur(10px) saturate(1.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(255,255,255,.18),0 3px 8px rgba(var(--gs),var(--ga)) !important;text-shadow:none;}'
+ +G+':hover:not(:disabled){filter:brightness(1.12) saturate(1.1);}'
+ +G+':disabled{opacity:.5;}'
+ +'html body .glass-del.glass-del{background:linear-gradient(180deg,rgba(255,255,255,.24) 0%,rgba(255,255,255,.05) 46%,rgba(255,255,255,0) 52%),linear-gradient(180deg,rgb(239,68,68) 0%,rgb(220,38,38) 100%) !important;border:1px solid rgba(255,255,255,.4) !important;color:#fff !important;-webkit-backdrop-filter:blur(10px) saturate(1.5);backdrop-filter:blur(10px) saturate(1.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(255,255,255,.18),0 3px 8px rgba(220,38,38,.35) !important;text-shadow:none;}'
+ +'html body .glass-del.glass-del:hover:not(:disabled){filter:brightness(1.15);}html body .glass-del.glass-del:disabled{opacity:.5;}html body .glass-del.glass-del *{color:inherit;}';
+ var st=document.createElement('style');st.id='glass-css';st.textContent=css;(document.head||document.documentElement).appendChild(st);
+ var RX=/delet|trash|\uD83D\uDDD1|clear all/i, NX=/cancel|close|back|^no$/i;
+ function isDel(el,t){
+  if(NX.test(t))return false;
+  var s=[t,el.title||'',el.getAttribute('aria-label')||'',el.id||'',typeof el.className==='string'?el.className:'',el.getAttribute('onclick')||''].join(' ');
+  if(RX.test(s))return true;
+  var h=el.innerHTML||'';return h.indexOf('fa-trash')>-1||h.indexOf('M10 11v6')>-1||h.indexOf('M19 6l-1 14')>-1;
+ }
+ function rgb(str){var m=/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s\/]+([\d.]+))?/.exec(str||'');return m?[+m[1],+m[2],+m[3],m[4]===undefined?1:+m[4]]:null;}
+ var SEL='button,.ab,[role="button"],a[class*="btn"],input[type="button"],input[type="submit"],.badge,.nav-count-badge,.tbl-badge,.dash-chart-badge,.tab-rt-count';
+ function run(){
+  try{document.querySelectorAll(SEL).forEach(function(el){
+   var t=(el.textContent||'').trim();
+   if(t.length>40||el.children.length>4){if(el.classList.contains('glass-all')||el.classList.contains('glass-del'))el.classList.remove('glass-all','glass-del');return;}
+   if((el.classList.contains('glass-all')&&el.style.getPropertyValue('--gc'))||el.classList.contains('glass-del'))return;
+   if(el.classList.contains('glass-all'))el.classList.remove('glass-all');
+   if(isDel(el,t)){el.classList.add('glass-del');return;}
+   if(el.classList.contains('glass-del'))el.classList.remove('glass-del');
+   var cs=getComputedStyle(el),c=null;
+   if(cs.backgroundImage&&cs.backgroundImage!=='none')c=rgb(cs.backgroundImage);
+   if(!c||c[3]<.5){var b=rgb(cs.backgroundColor);c=(b&&b[3]>=.5)?b:null;}
+   if(!c)return;
+   var lum=(0.299*c[0]+0.587*c[1]+0.114*c[2])/255,light=lum>0.72;
+   var k1=1,k2=light?1:0.95;
+   el.style.setProperty('--gc',Math.round(c[0]*k1)+','+Math.round(c[1]*k1)+','+Math.round(c[2]*k1));
+   el.style.setProperty('--gd',Math.round(c[0]*k2)+','+Math.round(c[1]*k2)+','+Math.round(c[2]*k2));
+   el.style.setProperty('--gt',light?'#0f2a5c':'#fff');
+   el.style.setProperty('--gts','none');
+   el.style.setProperty('--gs',light?'15,42,92':c[0]+','+c[1]+','+c[2]);
+   el.style.setProperty('--ga',light?'.22':'.4');
+   el.classList.add('glass-all');
+  });}catch(e){}
+ }
+ var t=0;function soon(){if(t)return;t=1;Promise.resolve().then(function(){t=0;run();});}
+ try{new MutationObserver(soon).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+ setInterval(soon,2000);document.addEventListener('DOMContentLoaded',soon);soon();
+})();</script>
+
+
+<!-- ===== TICKET + DEVICE ASSIGN (floating page) ===== -->
+<div id="da-overlay" onclick="if(event.target===this)closeDeviceAssign()">
+  <div id="da-box" role="dialog" aria-modal="true">
+    <div class="da-head"><i class="fas fa-screwdriver-wrench"></i><h3>Ticket + Device Assign</h3><button class="da-x" type="button" onclick="closeDeviceAssign()"><i class="fas fa-times"></i></button></div>
+    <div class="da-body">
+      <div class="da-grid">
+        <div class="da-f da-full"><label>Paste Ticket Data (auto-fill)</label><textarea id="da-paste" rows="1" placeholder="Paste ticket row here..." oninput="daPaste()"></textarea></div>
+        <div class="da-f" style="grid-column:span 3"><label>Ticket ID</label><input type="text" id="da-tki" placeholder="Enter Ticket ID"></div>
+        <div class="da-f" style="grid-column:span 5"><label>Client Code - Client Name</label><input type="text" id="da-ccn" placeholder="e.g. 489002:1 - Riad Uddin"></div>
+        <div class="da-f" style="grid-column:span 4"><label>Contact Number</label><input type="text" id="da-contact" placeholder="Enter Contact Number"></div>
+        <div class="da-f" style="grid-column:span 3"><label>Area</label><input type="text" id="da-area" placeholder="Area"></div>
+        <div class="da-f" style="grid-column:span 9"><label>Address</label><input type="text" id="da-address" placeholder="Enter Client Address"></div>
+        <div class="da-f" style="grid-column:span 6"><label>Assigned Engineer</label>
+          <div class="eng-row">
+            <div class="eng-grp" data-eng-grp="da-eng"><button type="button" data-g="CS" class="active" onclick="setEngGroup('da-eng','CS')">CS</button><button type="button" data-g="FI" onclick="setEngGroup('da-eng','FI')">FI</button></div>
+            <select id="da-eng"><option value="">Select Engineer</option></select>
+          </div>
+        </div>
+        <div class="da-f" style="grid-column:span 6"><label>Assigned Technician</label>
+          <div class="tech-btn-row" id="da-techs">
+            <button type="button" class="tech-btn" data-tech="Sumon" onclick="daToggleTech(this)">Sumon</button>
+            <button type="button" class="tech-btn" data-tech="Alamin" onclick="daToggleTech(this)">Alamin</button>
+            <button type="button" class="tech-btn" data-tech="Nahid" onclick="daToggleTech(this)">Nahid</button>
+            <button type="button" class="tech-btn" data-tech="Fahim" onclick="daToggleTech(this)">Fahim</button>
+          </div>
+        </div>
+      </div>
+      <div id="da-devs"></div>
+    </div>
+    <div class="da-foot">
+      <div class="da-status" id="da-status">Loading inventory…</div>
+      <button class="da-btn cancel" type="button" onclick="closeDeviceAssign()">Cancel</button>
+      <button class="da-btn go" type="button" id="da-go" onclick="daSubmit()"><i class="fab fa-whatsapp"></i> Assign &amp; Send WhatsApp</button>
+    </div>
+  </div>
+</div>
+
 
 <!-- ===== LOGIN SCREEN ===== -->
 <div id="login-screen">
@@ -2179,6 +2567,9 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
 <a href="#" onclick="openOverlay('clientdetails');return false;" class="inv-float-circle" style="background:linear-gradient(145deg,#7c3aed,#a855f7)" title="Client Connection Management">
       <i class="fas fa-database"></i>
     </a>
+    <a href="#" onclick="openDeviceAssign();return false;" class="inv-float-circle" style="background:linear-gradient(145deg,#ea580c,#fb923c)" title="Ticket + Device Assign">
+      <i class="fas fa-screwdriver-wrench"></i>
+    </a>
   </div>
   <div id="invIconDrop2" class="inv-drop-wrap">
     <a href="https://ahsankabir97.github.io/SegunbagichaStore/" target="_blank" class="inv-float-circle inv-float-blue" title="Inventory Dashboard">
@@ -2454,7 +2845,11 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
 
       <!-- FIBER TEAM TICKET -->
       <div class="dash-subtab" id="dashsub-fiber" style="display:none">
-      <div class="form-card fb-form fb-collapsed">
+      <div class="form-card fb-assign-bar">
+        <button type="button" class="fb-assign-btn" onclick="openDeviceAssign()"><i class="fas fa-user-plus"></i> Assigned Task to Technician</button>
+      </div>
+      <!-- old inline form kept hidden: its fields are still used by the floating window's paste parser -->
+      <div class="form-card fb-form fb-collapsed" style="display:none" aria-hidden="true">
         <div class="form-grid">
           <div class="fg fg-full">
             <label class="fb-toggle" role="button" tabindex="0" aria-expanded="false" onclick="toggleFbForm()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleFbForm();}"><span><i class="fas fa-paste"></i>Paste Ticket Data (auto-fill)</span><span class="fb-chev"><i class="fas fa-chevron-down"></i></span></label>
@@ -2497,6 +2892,7 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
           </div>
         </div>
         <div class="submit-row" style="justify-content:flex-end;gap:10px;align-items:center">
+          <button class="btn-submit" type="button" onclick="openDeviceAssign()" style="background:linear-gradient(135deg,#ea580c,#fb923c);box-shadow:0 4px 12px rgba(234,88,12,.35)"><i class="fas fa-screwdriver-wrench"></i> Assign with Device</button>
           <button class="btn-submit" onclick="submitFiberTeamTicket()"><i class="fas fa-paper-plane"></i> Submit Assigned Ticket</button>
         </div>
       </div>
@@ -3041,6 +3437,7 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
                 <option value="FI">FI</option>
               </select>
             </div>
+            <label style="display:flex;align-items:center;gap:8px;font-family:'Exo 2',sans-serif;font-size:.74rem;font-weight:800;color:var(--navy);cursor:pointer"><input type="checkbox" id="um-amit-access" checked> Amit &amp; Tamim er moto access (Inventory, Running Task, Client Details)</label>
           </div>
           <div id="um-err" style="display:none;background:#fff1f2;border:1.5px solid #fca5a5;border-radius:8px;padding:8px 12px;font-size:.72rem;font-weight:700;color:#991b1b;font-family:'Exo 2',sans-serif;margin-top:12px"></div>
           <div style="display:flex;gap:10px;margin-top:18px">
@@ -3298,6 +3695,7 @@ const ENGINEER_SELECT_CONFIG = [
   { id: 'db-eng',       placeholder: 'All Engineers' },
   { id: 'f-eng',        placeholder: 'Select Engineer', grouped: true },
   { id: 'ft-assigneng', placeholder: 'Select Engineer', grouped: true },
+  { id: 'da-eng',       placeholder: 'Select Engineer', grouped: true },
   { id: 'at-eng',       placeholder: 'All Engineers' }
 ];
 
@@ -3318,6 +3716,7 @@ function refreshEngineerDropdowns() {
   // Ticket Entry + Running Task Entry: default Engineer Name = the logged-in user's own name
   applySelfEngineer('f-eng');
   applySelfEngineer('ft-assigneng');
+  applySelfEngineer('da-eng');
 }
 
 // Re-renders every screen that reads the engineer list live (Dashboard chart, Task
@@ -3441,10 +3840,16 @@ function isFullAdmin() {
 // Technician Task + Client Details   : Basudeb
 // Everyone else                      : neither (the whole "Reports" group stays hidden)
 const INVENTORY_ALLOWED_USERS = ['amit','tamim','test2'];
+// Users created from User Management with the "Amit & Tamim access" box ticked get exactly the same access as Amit / Tamim
+function isAmitTamimLike(uname) {
+  if (!uname) return false;
+  if (uname === 'amit' || uname === 'tamim') return true;
+  try { const u = (typeof getUsers === 'function' ? getUsers() : {})[uname]; return !!u && u.accessLike === 'amit-tamim'; } catch(e) { return false; }
+}
 const TECHTASK_EXTRA_USERS    = ['basudeb'];
 function canSeeInventory() {
   if (!currentUser) return false;
-  return currentUser.role === 'admin' || INVENTORY_ALLOWED_USERS.includes(currentUser.username);
+  return currentUser.role === 'admin' || INVENTORY_ALLOWED_USERS.includes(currentUser.username) || isAmitTamimLike(currentUser.username);
 }
 function canSeeTechTask() {
   if (!currentUser) return false;
@@ -3501,14 +3906,14 @@ function isCSEngineerUser() {
 }
 function canSeeRunningTask() {
   if (!currentUser) return false;
-  return currentUser.role === 'admin' || RUNNING_TASK_ALLOWED_USERS.includes(currentUser.username) || isCSEngineerUser();
+  return currentUser.role === 'admin' || RUNNING_TASK_ALLOWED_USERS.includes(currentUser.username) || isAmitTamimLike(currentUser.username) || isCSEngineerUser();
 }
   // The Edit and Delete buttons for data in Running Task can only be used by these 5 specific users:
   // Admin, Ahsan, Rupchan, Amit, Tamim — no one else can Edit/Delete (even if they can view the page)
 const RUNNING_TASK_EDIT_DELETE_USERS = ['admin','ahsan','rupchan','amit','tamim','basudeb','test2'];
 function canEditDeleteRunningTask() {
   if (!currentUser) return false;
-  return RUNNING_TASK_EDIT_DELETE_USERS.includes(currentUser.username);
+  return RUNNING_TASK_EDIT_DELETE_USERS.includes(currentUser.username) || isAmitTamimLike(currentUser.username);
 }
 // Edit (pencil) on a Running Task entry: the Edit/Delete users (Admin etc.) can edit every entry as before;
 // CS-group engineers can edit entries whose assigned engineer is a CS engineer. Delete stays with canEditDeleteRunningTask().
@@ -3613,7 +4018,7 @@ const invUsers = ['admin', 'ahsan', 'tamim', 'amit', 'rupchan', 'test2'];
 const invUsers2 = ['arifuzzaman', 'nazrul', 'sayed', 'maruf', 'test', 'testinguser'];
 const zoneBadge = document.getElementById('zone-badge');
 if (zoneBadge) {
-  if (invUsers.includes(u.username)) {
+  if (invUsers.includes(u.username) || isAmitTamimLike(u.username)) {
     zoneBadge.style.cursor = 'pointer';
     zoneBadge.onclick = toggleInvBtn;
   } else if (invUsers2.includes(u.username)) {
@@ -3647,7 +4052,7 @@ if (zoneBadge) {
   if (techReportBtn) techReportBtn.style.display = canRT ? '' : 'none';
   if (canRT) {
     // Admin/Ahsan/Rupchan/Amit/Tamim all default to the Daily Ticket Entry tab
-    if (['admin','ahsan','amit','tamim','basudeb','test2'].includes(u.username)) switchDashTab('daily');
+    if (['admin','ahsan','amit','tamim','basudeb','test2'].includes(u.username) || isAmitTamimLike(u.username)) switchDashTab('daily');
     else switchDashTab('fiber');
   } else {
     // Users without permission always stay on the Daily tab and cannot go to the Fiber (Running Task Entry) tab
@@ -3992,7 +4397,9 @@ async function doCreateUser() {
   // createdAt stamps when this user was made — used to order new engineers at the
   // bottom of Task Report / Dashboard chart, below the original 9, oldest-created first.
   const createdAt = Date.now();
+  const accessLike = (document.getElementById('um-amit-access')||{}).checked ? 'amit-tamim' : '';
   users[uname]={name,role,pass,createdAt,group};
+  if(accessLike) users[uname].accessLike = accessLike;
   saveUsers(users);
   closeCreateUser();
   renderUserTable();
@@ -5022,6 +5429,7 @@ async function pushTaskToTechnicianDashboard(fiberData){
       assignedBy: fiberData.assignEng || 'System',
       status: 'ongoing'
     };
+    if(fiberData.devices && fiberData.devices.length) task.devices = fiberData.devices.map(x=>x.serial).join(', ');
     const r = await fetch(`${TECH_DASH_FB_URL}/tasks/${task.id}.json`, {
       method: 'PUT',
       headers: {'Content-Type':'application/json'},
@@ -5032,6 +5440,241 @@ async function pushTaskToTechnicianDashboard(fiberData){
     console.error('Technician Dashboard auto-assign failed:', e);
     return false;
   }
+}
+
+
+// ===== TICKET + DEVICE ASSIGN (floating page) =====
+// Device serial lines appended to the technician WhatsApp message (and to the WhatsApp log copy)
+function _waDeviceLines(d){
+  const dv = d && d.devices;
+  if(!dv || !dv.length) return [];
+  const one = x => x.serial;
+  if(dv.length===1) return ['*Device Serial:* '+one(dv[0])];
+  return ['*Device Serial:*'].concat(dv.map((x,i)=>(i+1)+'. '+one(x)));
+}
+const DA = { inv:[], loaded:false, error:'', loading:false, state:{}, clientCat:'', fwdDate:'', busy:false };
+function _daEl(id){ return document.getElementById(id); }
+function openDeviceAssign(){
+  if(!currentUser){ toast('❌ Please login first'); return; }
+  ['da-paste','da-tki','da-ccn','da-contact','da-area','da-address'].forEach(i=>_daEl(i).value='');
+  document.querySelectorAll('#da-techs .tech-btn').forEach(b=>b.classList.remove('active'));
+  DA.state={}; DA.clientCat=''; DA.fwdDate=''; DA.busy=false;
+  _daEl('da-go').disabled=false;
+  applySelfEngineer('da-eng');
+  daRenderDevices();
+  _daEl('da-overlay').classList.add('show');
+  document.body.classList.add('da-open');
+  daLoadInventory();
+}
+function closeDeviceAssign(){
+  _daEl('da-overlay').classList.remove('show');
+  document.body.classList.remove('da-open');
+}
+async function daLoadInventory(){
+  if(DA.loading) return;
+  DA.loading=true; DA.error='';
+  _daEl('da-status').textContent='Loading inventory…';
+  try{
+    if(typeof window._invLoadProvided!=='function') throw new Error('Inventory connection not ready yet');
+    DA.inv = await window._invLoadProvided();
+    DA.loaded = true;
+  }catch(e){
+    console.error('Inventory load failed', e);
+    DA.error = String(e&&e.message||e); DA.loaded=false;
+  }
+  DA.loading=false;
+  daRenderDevices();
+}
+function daPaste(){
+  const raw=_daEl('da-paste').value;
+  if(!raw || !raw.trim()) return;
+  // Re-use the existing Running-Task paste parser: run it on the hidden ft-* fields, copy the result, then restore them
+  const ids=['ft-pastebox','ft-tki','ft-clientcodename','ft-contact','ft-address','ft-area','ft-clientcat','ft-fwddate'];
+  const snap={}; ids.forEach(i=>{ snap[i]=_daEl(i).value; });
+  ids.forEach(i=>{ _daEl(i).value=''; });
+  _daEl('ft-pastebox').value=raw;
+  try{ autoFillFiberTicket(); }catch(e){ console.warn(e); }
+  const got=i=>_daEl(i).value;
+  if(got('ft-tki')) _daEl('da-tki').value=got('ft-tki');
+  if(got('ft-clientcodename')) _daEl('da-ccn').value=got('ft-clientcodename');
+  if(got('ft-contact')) _daEl('da-contact').value=got('ft-contact');
+  if(got('ft-address')) _daEl('da-address').value=got('ft-address');
+  if(got('ft-area')) _daEl('da-area').value=got('ft-area');
+  DA.clientCat=got('ft-clientcat'); DA.fwdDate=got('ft-fwddate');
+  ids.forEach(i=>{ _daEl(i).value=snap[i]; });
+}
+function daSelectedTechs(){
+  return Array.from(document.querySelectorAll('#da-techs .tech-btn.active')).map(b=>b.getAttribute('data-tech'));
+}
+function daToggleTech(btn){ btn.classList.toggle('active'); daRenderDevices(); }
+// Visibility: only FREE devices (status In-Hand, not Provided) can be picked.
+// Admin sees the In-Hand stock of Amit, Tamim & Reserved. Amit / Tamim see only their own In-Hand stock.
+const DA_ADMIN_STOCK=['amit','tamim','reserved'];
+function daIsAdmin(){ return !!currentUser && currentUser.role==='admin'; }
+function daOwnStockKey(){
+  const u=currentUser ? String(currentUser.username||'').toLowerCase() : '';
+  return (u==='amit' || u==='tamim') ? u : '';
+}
+function daStockKeys(){
+  if(daIsAdmin()) return DA_ADMIN_STOCK.slice();
+  const own=daOwnStockKey();
+  return own ? [own] : [];
+}
+function daVisible(){
+  const keys=daStockKeys();
+  return DA.inv.filter(x=>x.status==='IN-Hand' && keys.indexOf(String(x.eng).toLowerCase())!==-1);
+}
+function _daCap(x){ x=String(x||''); return x.charAt(0).toUpperCase()+x.slice(1); }
+function _daRow(x,tech,s){
+  const used=false; // only free (In-Hand) devices are listed
+  return '<label class="da-row'+(used?' used':'')+'" data-q="'+escapeHtml((x.serial+' '+x.name+' '+x.eng+' '+x.tech).toLowerCase())+'">'
+    +'<input type="checkbox" data-tech="'+escapeHtml(tech)+'" data-serial="'+escapeHtml(x.serial)+'"'+(s.picked[x.serial]?' checked':'')+((used||!tech)?' disabled':'')+'>'
+    +'<span class="da-sn">'+escapeHtml(x.serial)+'</span>'
+    +(used?'<span class="da-tag">Ticket '+escapeHtml(x.ticket)+'</span>':'')
+    +'<span class="da-nm">'+escapeHtml(x.name)+'</span></label>';
+}
+function daRenderDevices(){
+  const box=_daEl('da-devs');
+  const techs=daSelectedTechs();
+  const st=_daEl('da-status');
+  if(DA.loading) st.textContent='Loading inventory…';
+  else if(DA.error) st.innerHTML='⚠ Inventory load failed <a onclick="daLoadInventory()">Retry</a>';
+  else if(DA.loaded) st.innerHTML='📦 '+daVisible().length+' free device(s) available <a onclick="daLoadInventory()">Refresh</a>';
+  const noTech=!techs.length;
+  box.innerHTML = (noTech?['']:techs).map(tech=>{
+    const s = DA.state[tech] || (DA.state[tech]={want:true,picked:{}});
+    s.want=true; // devices are always shown (no Yes/No)
+    const items=daVisible();
+    const picked=Object.keys(s.picked).filter(k=>s.picked[k]).length;
+    let list='';
+    if(s.want){
+      if(DA.loading) list='<div class="da-empty">Loading…</div>';
+      else if(DA.error) list='<div class="da-empty">Could not read inventory</div>';
+      else {
+        // One section per stock holder (Admin: Amit, Tamim, Reserved — Amit/Tamim: own), free devices only
+        const vis=daVisible(), sections=[];
+        daStockKeys().forEach(k=>{ const l=vis.filter(x=>String(x.eng).toLowerCase()===k); if(l.length) sections.push({title:'In Hand — '+_daCap(k), items:l}); });
+        if(!sections.length) list='<div class="da-empty">No device available'+(daIsAdmin()||daOwnStockKey()?(noTech?' in your name':' for '+escapeHtml(tech)):' for your account')+' in Inventory Report</div>';
+        else list=(noTech?'<div class="da-hint">Select a technician above to give devices</div>':'')+'<input class="da-search" type="text" placeholder="🔍 Search serial / item..." oninput="daFilter(this)">'
+          +'<div class="da-list">'+sections.map(sec=>
+            (sec.title?'<div class="da-sec">'+escapeHtml(sec.title)+' ('+sec.items.length+')</div>':'')
+            +sec.items.map(x=>_daRow(x,tech,s)).join('')).join('')+'</div>';
+      }
+    }
+    return '<div class="da-tcard" data-tech="'+escapeHtml(tech)+'">'
+      +'<div class="da-thead"><i class="fas fa-user-hard-hat"></i> '+(noTech?'Devices in your name':escapeHtml(tech))
+      +'<span class="da-cnt">'+(noTech?items.length+' device(s)':picked+' selected')+'</span></div>'
+      +list+'</div>';
+  }).join('');
+}
+function daWant(tech,val){
+  const s = DA.state[tech] || (DA.state[tech]={want:false,picked:{}});
+  s.want=!!val; if(!val) s.picked={};
+  daRenderDevices();
+  if(val){
+    setTimeout(function(){
+      const cards=document.querySelectorAll('#da-devs .da-tcard');
+      for(const c of cards){
+        if(c.getAttribute('data-tech')===tech){
+          const target=c.querySelector('.da-list')||c.querySelector('.da-search')||c;
+          target.scrollIntoView({behavior:'smooth',block:'center'});
+          break;
+        }
+      }
+    },120);
+  }
+}
+function daFilter(inp){
+  const q=inp.value.trim().toLowerCase();
+  inp.parentNode.querySelectorAll('.da-row').forEach(r=>{ r.style.display = (!q || (r.getAttribute('data-q')||'').indexOf(q)!==-1) ? '' : 'none'; });
+}
+document.addEventListener('change', function(e){
+  const t=e.target;
+  if(!t || !t.matches || !t.matches('#da-devs input[type=checkbox]')) return;
+  const tech=t.getAttribute('data-tech'), serial=t.getAttribute('data-serial');
+  const s = DA.state[tech] || (DA.state[tech]={want:true,picked:{}});
+  s.picked[serial]=t.checked;
+  const card=t.closest('.da-tcard'); const cnt=card && card.querySelector('.da-cnt');
+  if(cnt) cnt.textContent = Object.keys(s.picked).filter(k=>s.picked[k]).length+' selected';
+});
+async function daSubmit(){
+  if(DA.busy) return;
+  const tki=_daEl('da-tki').value.trim();
+  const ccn=_daEl('da-ccn').value.trim();
+  const idx=ccn.indexOf(' - ');
+  const clientCode = idx===-1 ? ccn : ccn.slice(0,idx).trim();
+  const clientName = idx===-1 ? '' : ccn.slice(idx+3).trim();
+  const address=_daEl('da-address').value.trim();
+  const contact=_daEl('da-contact').value.trim();
+  const area=normalizeAreaName(_daEl('da-area').value);
+  _daEl('da-area').value=area;
+  const assignEng=_daEl('da-eng').value;
+  const techs=daSelectedTechs();
+  if(!tki||!ccn||!address||!area||!assignEng||!techs.length){ toast('⚠ Please fill Ticket ID, Client, Address, Area, Engineer & Technician!'); return; }
+  const fiberList = techs.map(t=>{
+    const s=DA.state[t];
+    const devs = s ? Object.keys(s.picked).filter(k=>s.picked[k]).map(serial=>{
+      const it=DA.inv.find(x=>x.serial===serial);
+      return { serial:serial, name:(it&&it.name)||'' };
+    }) : [];
+    const fd = {
+      id:Date.now()+Math.random(),
+      tki, clientCode, clientName, address,
+      contact: contact || 'N/A',
+      clientCat: DA.clientCat || 'N/A',
+      fwdDate: DA.fwdDate || 'N/A',
+      area, assignEng, assignTech:t,
+      status:'running',
+      submittedBy: currentUser ? currentUser.username : 'unknown'
+    };
+    if(devs.length) fd.devices = devs;
+    return fd;
+  });
+  DA.busy=true; _daEl('da-go').disabled=true;
+
+  // WhatsApp first (must run straight from the click so the browser allows it) — same behaviour as "Submit Assigned Ticket"
+  const useGw=!!getWaGateway(assignEng);
+  let manualIdx=0;
+  fiberList.forEach(fd=>{
+    const num=getTechWaNumber(fd.assignTech);
+    if(!useGw && num){
+      const delay=manualIdx++*1500;
+      if(delay===0) openWaDirect(num, buildTechWaMessage(fd));
+      else setTimeout(()=>openWaDirect(num, buildTechWaMessage(fd)), delay);
+      logWaAssign(fd,'manual','opened',num,'WhatsApp opened with message pre-filled'+(fd.devices?' (with device serial)':'')+'; engineer presses Send');
+    } else if(!useGw && !num){ logWaAssign(fd,'manual','no_number','','Technician WhatsApp number not set'); }
+  });
+  toast('⏳ Saving ticket...');
+
+  const results=await Promise.all(fiberList.map(fd=>window._fbPushFiber(fd)));
+  const okList=fiberList.filter((fd,k)=>results[k]);
+  if(okList.length===fiberList.length){
+    toast(fiberList.length>1 ? '✅ '+fiberList.length+' Running Tasks saved ('+techs.join(', ')+')!' : '✅ Running Task saved successfully!');
+    okList.forEach(fd=>{
+      if(useGw){ autoSendTechWa(fd).then(sent=>toast(sent?'✅ WhatsApp sent to '+fd.assignTech:'⚠ Ticket saved, but WhatsApp auto-send failed ('+fd.assignTech+')')); }
+      else if(!TECH_WA_NUMBERS[fd.assignTech] && !(function(){try{return localStorage.getItem('techWa_'+fd.assignTech);}catch(e){return '';}})()){ toast('⚠ '+fd.assignTech+' WhatsApp number not set — message not sent'); }
+      pushTaskToTechnicianDashboard(fd); // best-effort
+    });
+    // Link devices to the ticket inside Inventory Report
+    const links=[];
+    okList.forEach(fd=>(fd.devices||[]).forEach(dv=>links.push({serial:dv.serial,tech:fd.assignTech,ticket:fd.tki,client:fd.clientCode,eng:fd.assignEng})));
+    if(links.length){
+      try{
+        const ok=await window._invLinkDevices(links, currentUser ? (currentUser.name||currentUser.username) : '');
+        setTimeout(()=>toast(ok ? '📦 '+links.length+' device(s) linked to ticket '+tki : '⚠ Ticket saved, but device link in Inventory failed'),900);
+      }catch(e){ console.error(e); setTimeout(()=>toast('⚠ Ticket saved, but device link in Inventory failed'),900); }
+    }
+    closeDeviceAssign();
+  } else {
+    // keep the floating page open with everything filled in; keep only the technicians that failed selected
+    const failed=fiberList.filter((fd,k)=>!results[k]).map(fd=>fd.assignTech);
+    document.querySelectorAll('#da-techs .tech-btn').forEach(b=>b.classList.toggle('active', failed.indexOf(b.getAttribute('data-tech'))!==-1));
+    daRenderDevices();
+    toast(okList.length>0
+      ? '⚠ Only '+okList.length+' of '+fiberList.length+' saved. Failed technician(s) re-selected — resubmit those only.'
+      : '❌ Failed to save Running Task! Check connection.');
+  }
+  DA.busy=false; _daEl('da-go').disabled=false;
 }
 
 // ===== WHATSAPP: send assigned ticket to technician =====
@@ -5085,7 +5728,7 @@ function buildTechWaMessage(d, atTs){
     '*Client Cell No:* '+d.contact,
     '*Client Address:* '+d.address,
     '*Area:* '+d.area
-  ].join('\n');
+  ].concat(_waDeviceLines(d)).join('\n');
 }
 
 // ===== AUTO-SEND via WhatsApp gateway (UltraMsg). One WhatsApp number per engineer, linked once by QR scan. =====
@@ -5517,6 +6160,17 @@ function setRtDoneRange(which,val){
   else { window.rtDoneTo = val||''; if(!window.rtDoneFrom || (val && window.rtDoneFrom > val)) window.rtDoneFrom = val||''; }
   renderFiberTeamTickets();
 }
+// Serials of the devices given with a ticket, shown under the technician's name
+function rtDevLines(t){
+  const dv0=t && t.devices;
+  if(!dv0 || !dv0.length) return '';
+  // Returned (unused) devices are not shown — only the devices actually used stay visible
+  const dv=(Array.isArray(dv0)?dv0:Object.values(dv0)).filter(x=>x && !x.returned);
+  if(!dv.length) return '';
+  return '<div class="rt-devs">'+dv.map(x=>x.returned
+    ? '<span class="rt-dev rt-dev-ret" title="'+escapeHtml((x.name?x.name+' — ':'')+'Not used, returned to In-Hand')+'">'+escapeHtml(x.serial)+'<span class="rt-ret-tag">Return</span></span>'
+    : '<span class="rt-dev" title="'+escapeHtml(x.name||'')+'"><i class="fas fa-box"></i> '+escapeHtml(x.serial)+'</span>').join('')+'</div>'+(t.tki?'<div class="rt-dev-tk">'+escapeHtml(t.tki)+'</div>':'');
+}
 function renderFiberTeamTickets(){
   const all = window.fiberTeamTickets || [];
 
@@ -5585,7 +6239,7 @@ function renderFiberTeamTickets(){
           <td>${t.contact||'—'}</td>
           <td class="rt-area-cell" data-address="${escapeHtml(t.address)}" data-client="${escapeHtml(formatClientCodeNamePlain(t.clientCode, t.clientName))}" data-contact="${escapeHtml(t.contact)}" style="cursor:pointer;color:var(--blue);font-weight:700" title="Click to see address">${t.area?escapeHtml(toTitleCase(t.area)):'—'}<i class="fas fa-map-marker-alt" style="font-size:.55rem;margin-left:4px;opacity:.55"></i></td>
           <td style="color:var(--blue);font-weight:700">${t.assignEng||'—'}</td>
-          <td><span class="rt-tech-wrap"><span>${t.assignTech||'—'}</span>${Number(t.id)>1e12?`<span class="rt-assign-at-sm">${formatDoneAt(Math.floor(Number(t.id)))}</span>`:''}</span></td>
+          <td><span class="rt-tech-wrap"><span>${t.assignTech||'—'}</span>${Number(t.id)>1e12?`<span class="rt-assign-at-sm">${formatDoneAt(Math.floor(Number(t.id)))}</span>`:''}</span>${rtDevLines(t)}</td>
           <td style="white-space:nowrap">
             <div class="rt-action-group" style="vertical-align:middle">
               
@@ -5623,7 +6277,7 @@ function renderFiberTeamTickets(){
           <td>${t.contact||'—'}</td>
           <td class="rt-area-cell" data-address="${escapeHtml(t.address)}" data-client="${escapeHtml(formatClientCodeNamePlain(t.clientCode, t.clientName))}" data-contact="${escapeHtml(t.contact)}" style="cursor:pointer;font-weight:700" title="Click to see address">${t.area?escapeHtml(toTitleCase(t.area)):'—'}<i class="fas fa-map-marker-alt" style="font-size:.55rem;margin-left:4px;opacity:.55"></i></td>
           <td style="font-weight:700">${t.assignEng||'—'}</td>
-          <td><span class="rt-tech-wrap"><span>${t.assignTech||'—'}</span>${t._as>1e12?`<span class="rt-assign-at-sm">${formatDoneAt(Math.floor(t._as))}</span>`:''}</span></td>
+          <td><span class="rt-tech-wrap"><span>${t.assignTech||'—'}</span>${t._as>1e12?`<span class="rt-assign-at-sm">${formatDoneAt(Math.floor(t._as))}</span>`:''}</span>${rtDevLines(t)}</td>
           <td style="white-space:nowrap">
             <span class="rt-done-at" style="display:inline-flex;flex-direction:column;line-height:1.25">
               <span style="font-size:.6rem;opacity:.85;text-transform:uppercase;letter-spacing:.3px">Done at</span>
@@ -5658,6 +6312,9 @@ async function deleteFiberEntry(firebaseKey){
   if(!confirm(`Delete this entry${t&&t.tki?(' ('+t.tki+')'):''}? This cannot be undone.`)) return;
   const ok = await window._fbDeleteFiber(firebaseKey);
   if(ok && t && t.tki) await deleteTechnicianDashboardTasks([t.tki]);
+  if(ok && t && t.status!=='done' && typeof window._invReleaseTicket==='function'){
+    try{ await window._invReleaseTicket(t, currentUser ? (currentUser.name||currentUser.username) : ''); }catch(e){ console.error('Device release failed', e); }
+  }
   if(ok) toast('🗑 Entry deleted successfully');
   else toast('❌ Delete failed! Check connection.');
 }
@@ -5880,6 +6537,40 @@ function setCddByValue(key, value){
 function markFiberTaskDone(firebaseKey){
   const t = (window.fiberTeamTickets||[]).find(x=>x.firebaseKey===firebaseKey);
   if(!t){ toast('❌ Task not found!'); return; }
+  window._fiberDoneDevices = null;
+  const dv = t.devices ? (Array.isArray(t.devices)?t.devices:Object.values(t.devices)) : [];
+  if(dv.length){ rtOpenDevDone(t, dv); return; }
+  _markFiberTaskDoneCore(firebaseKey);
+}
+// Popup: for every device given with this ticket choose Used (goes to the Done form + Inventory "Done") or Return (back to engineer's In-Hand)
+function rtOpenDevDone(t, dv){
+  let ov=document.getElementById('rt-dd-overlay');
+  if(ov) ov.remove();
+  ov=document.createElement('div'); ov.id='rt-dd-overlay';
+  ov.innerHTML='<div class="rt-dd-box"><h3><i class="fas fa-box"></i> Devices for ticket '+escapeHtml(t.tki||'')+'</h3>'
+    +'<p>Choose what happened to each device given to <b>'+escapeHtml(t.assignTech||'')+'</b>.</p>'
+    +dv.map((x,i)=>'<div class="rt-dd-row" data-i="'+i+'"><span class="rt-dd-sn">'+escapeHtml(x.serial)+(x.name?'<small>'+escapeHtml(x.name)+'</small>':'')+'</span>'
+      +'<button type="button" class="rt-dd-b used" data-v="used">Used</button><button type="button" class="rt-dd-b ret" data-v="return">Return</button></div>').join('')
+    +'<div class="rt-dd-foot"><button type="button" class="rt-dd-cancel">Cancel</button><button type="button" class="rt-dd-go">Continue to Done form</button></div></div>';
+  document.body.appendChild(ov);
+  ov.addEventListener('click',e=>{
+    const b=e.target.closest('.rt-dd-b');
+    if(b){ b.parentNode.querySelectorAll('.rt-dd-b').forEach(x=>x.classList.remove('on')); b.classList.add('on'); b.parentNode.setAttribute('data-v',b.getAttribute('data-v')); return; }
+    if(e.target===ov || e.target.closest('.rt-dd-cancel')){ ov.remove(); return; }
+    if(e.target.closest('.rt-dd-go')){
+      const rows=Array.from(ov.querySelectorAll('.rt-dd-row'));
+      if(rows.some(r=>!r.getAttribute('data-v'))){ toast('⚠ Choose Used or Return for every device'); return; }
+      const used=[], returned=[];
+      rows.forEach(r=>{ const x=dv[Number(r.getAttribute('data-i'))]; (r.getAttribute('data-v')==='used'?used:returned).push({serial:x.serial,name:x.name||''}); });
+      window._fiberDoneDevices={key:t.firebaseKey, used:used, returned:returned};
+      ov.remove();
+      _markFiberTaskDoneCore(t.firebaseKey);
+    }
+  });
+}
+function _markFiberTaskDoneCore(firebaseKey){
+  const t = (window.fiberTeamTickets||[]).find(x=>x.firebaseKey===firebaseKey);
+  if(!t){ toast('❌ Task not found!'); return; }
 
   // This fiber task is kept pending — it is only removed from the running list once the Daily form is submitted successfully
   window._fiberDonePendingKey = firebaseKey;
@@ -5918,6 +6609,8 @@ function markFiberTaskDone(firebaseKey){
   const navDash = document.querySelector('.nav-item[onclick^="showPage(\'dashboard\'"]');
   showPage('dashboard', navDash);
   switchDashTab('daily');
+  const _dd = window._fiberDoneDevices;
+  if(_dd && _dd.key===firebaseKey && _dd.used.length){ document.getElementById('f-mac').value = _dd.used.map(x=>x.serial).join(', '); }
   try{ crSyncMacField(); }catch(e){}
   if(typeof crNeedsOnuMac==='function' && crNeedsOnuMac(t)){
     toast('ℹ️ Terminate / Temporary Stop: please enter the collected ONU MAC-Address before submitting!');
@@ -6021,7 +6714,22 @@ async function submitTicket(){
       const doneKey = window._fiberDonePendingKey;
       window._fiberDonePendingKey = null;
       const doneFiberTicket = (window.fiberTeamTickets||[]).find(x=>x.firebaseKey===doneKey);
-      const ok2 = await window._fbMarkFiberDone(doneKey);
+      let _dd = window._fiberDoneDevices; window._fiberDoneDevices = null;
+      if(!_dd || _dd.key!==doneKey) _dd = {key:doneKey, used:[], returned:[]};
+      // Remember which devices were returned (unused) so the Completed list can mark them
+      let _doneExtra = null;
+      if(doneFiberTicket && doneFiberTicket.devices){
+        const retSet = new Set(_dd.returned.map(x=>x.serial));
+        const dvAll = Array.isArray(doneFiberTicket.devices) ? doneFiberTicket.devices : Object.values(doneFiberTicket.devices);
+        _doneExtra = { devices: dvAll.map(x=>{ const o={serial:x.serial, name:x.name||''}; if(retSet.has(x.serial)) o.returned=true; return o; }) };
+      }
+      const ok2 = await window._fbMarkFiberDone(doneKey, _doneExtra);
+      if(ok2 && doneFiberTicket && typeof window._invFinalizeDevices==='function'){
+        try{
+          const okInv = await window._invFinalizeDevices(_dd.used, _dd.returned, doneFiberTicket, currentUser ? (currentUser.name||currentUser.username) : '');
+          if(_dd.used.length || _dd.returned.length || okInv) setTimeout(()=>toast(okInv ? '📦 Inventory updated — unused devices returned to In-Hand, used devices moved to Done' : '⚠ Task done, but Inventory update failed'),900);
+        }catch(e){ console.error(e); setTimeout(()=>toast('⚠ Task done, but Inventory update failed'),900); }
+      }
       if(ok2 && doneFiberTicket && typeof crOnRunningDone==='function') await crOnRunningDone(doneFiberTicket, remarks, macVal);
       // Also mark the same ticket as Done in the Technician Dashboard (Ongoing Tasks -> Completed)
       if(ok2 && doneFiberTicket && doneFiberTicket.tki){ markTechnicianDashboardTaskDone(doneFiberTicket.tki); }
@@ -7756,7 +8464,7 @@ function isStickyUser(u) { return !!u && L3_STICKY_USERS.includes(u.username); }
 })();
 function toggleInvBtn() {
   const invUsers = ['admin', 'ahsan', 'tamim', 'amit', 'rupchan', 'test2'];
-  if (!currentUser || !invUsers.includes(currentUser.username)) return;
+  if (!currentUser || !(invUsers.includes(currentUser.username) || isAmitTamimLike(currentUser.username))) return;
   const drop = document.getElementById('invIconDrop');
   const zone = document.getElementById('zone-badge');
   if (!drop) return;
@@ -8545,8 +9253,7 @@ function openRTTab(){ if(!canSeeRunningTask()) return; goDashTab('fiber'); }
     if(!btn || !btn.classList.contains('active')) return;   // first click: normal page open
     e.stopPropagation(); e.preventDefault();                 // block the tab's own onclick (no page transition)
     if(/fiber/.test(btn.id)){
-      const f=document.querySelector('#dashsub-fiber .fb-form');
-      if(f) toggleFbForm();
+      openDeviceAssign();
     } else {
       const f=document.querySelector('#page-cr .cr-form');
       if(f) crSetFormOpen(f.classList.contains('cr-collapsed'));
@@ -9614,7 +10321,54 @@ td:nth-child(3){font-size:11.5px !important;line-height:1.3;word-break:normal !i
 .back-row+.tab-nav{padding-top:.35rem !important}
 </style></head>
 <body>
+<__S_OPEN__>(function(){
+ if(window.__glassInit)return;window.__glassInit=1;
+ var G='html body .glass-all.glass-all';
+ var css=G+'{background:linear-gradient(180deg,rgba(255,255,255,.30) 0%,rgba(255,255,255,.06) 46%,rgba(255,255,255,0) 52%),linear-gradient(180deg,rgb(var(--gc)) 0%,rgb(var(--gd)) 100%) !important;border:1px solid rgba(255,255,255,.38) !important;color:var(--gt,#fff) !important;-webkit-backdrop-filter:blur(10px) saturate(1.5);backdrop-filter:blur(10px) saturate(1.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(255,255,255,.18),0 3px 8px rgba(var(--gs),var(--ga)) !important;text-shadow:none;}'
+ +G+':hover:not(:disabled){filter:brightness(1.12) saturate(1.1);}'
+ +G+':disabled{opacity:.5;}'
+ +'html body .glass-del.glass-del{background:linear-gradient(180deg,rgba(255,255,255,.24) 0%,rgba(255,255,255,.05) 46%,rgba(255,255,255,0) 52%),linear-gradient(180deg,rgb(239,68,68) 0%,rgb(220,38,38) 100%) !important;border:1px solid rgba(255,255,255,.4) !important;color:#fff !important;-webkit-backdrop-filter:blur(10px) saturate(1.5);backdrop-filter:blur(10px) saturate(1.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(255,255,255,.18),0 3px 8px rgba(220,38,38,.35) !important;text-shadow:none;}'
+ +'html body .glass-del.glass-del:hover:not(:disabled){filter:brightness(1.15);}html body .glass-del.glass-del:disabled{opacity:.5;}html body .glass-del.glass-del *{color:inherit;}';
+ var st=document.createElement('style');st.id='glass-css';st.textContent=css;(document.head||document.documentElement).appendChild(st);
+ var RX=/delet|trash|\uD83D\uDDD1|clear all/i, NX=/cancel|close|back|^no$/i;
+ function isDel(el,t){
+  if(NX.test(t))return false;
+  var s=[t,el.title||'',el.getAttribute('aria-label')||'',el.id||'',typeof el.className==='string'?el.className:'',el.getAttribute('onclick')||''].join(' ');
+  if(RX.test(s))return true;
+  var h=el.innerHTML||'';return h.indexOf('fa-trash')>-1||h.indexOf('M10 11v6')>-1||h.indexOf('M19 6l-1 14')>-1;
+ }
+ function rgb(str){var m=/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s\/]+([\d.]+))?/.exec(str||'');return m?[+m[1],+m[2],+m[3],m[4]===undefined?1:+m[4]]:null;}
+ var SEL='button,.ab,[role="button"],a[class*="btn"],input[type="button"],input[type="submit"],.badge,.nav-count-badge,.tbl-badge,.dash-chart-badge,.tab-rt-count';
+ function run(){
+  try{document.querySelectorAll(SEL).forEach(function(el){
+   var t=(el.textContent||'').trim();
+   if(t.length>40||el.children.length>4){if(el.classList.contains('glass-all')||el.classList.contains('glass-del'))el.classList.remove('glass-all','glass-del');return;}
+   if((el.classList.contains('glass-all')&&el.style.getPropertyValue('--gc'))||el.classList.contains('glass-del'))return;
+   if(el.classList.contains('glass-all'))el.classList.remove('glass-all');
+   if(isDel(el,t)){el.classList.add('glass-del');return;}
+   if(el.classList.contains('glass-del'))el.classList.remove('glass-del');
+   var cs=getComputedStyle(el),c=null;
+   if(cs.backgroundImage&&cs.backgroundImage!=='none')c=rgb(cs.backgroundImage);
+   if(!c||c[3]<.5){var b=rgb(cs.backgroundColor);c=(b&&b[3]>=.5)?b:null;}
+   if(!c)return;
+   var lum=(0.299*c[0]+0.587*c[1]+0.114*c[2])/255,light=lum>0.72;
+   var k1=1,k2=light?1:0.95;
+   el.style.setProperty('--gc',Math.round(c[0]*k1)+','+Math.round(c[1]*k1)+','+Math.round(c[2]*k1));
+   el.style.setProperty('--gd',Math.round(c[0]*k2)+','+Math.round(c[1]*k2)+','+Math.round(c[2]*k2));
+   el.style.setProperty('--gt',light?'#0f2a5c':'#fff');
+   el.style.setProperty('--gts','none');
+   el.style.setProperty('--gs',light?'15,42,92':c[0]+','+c[1]+','+c[2]);
+   el.style.setProperty('--ga',light?'.22':'.4');
+   el.classList.add('glass-all');
+  });}catch(e){}
+ }
+ var t=0;function soon(){if(t)return;t=1;Promise.resolve().then(function(){t=0;run();});}
+ try{new MutationObserver(soon).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+ setInterval(soon,2000);document.addEventListener('DOMContentLoaded',soon);soon();
+})();<__S_CLOSE__>
+
 <h2 class="sr-only">Client Connection Management — Firebase Realtime Database</h2>
+
 <div id="toast" class="toast"></div>
 <!-- EDIT MODAL -->
 <div id="editOverlay" style="display:none;position:fixed;inset:0;z-index:8888;
@@ -11458,6 +12212,52 @@ header,.bottom-tab-bar{background-image:
  linear-gradient(135deg,#0f172a 0%,#123a52 55%,#0f5c52 100%) !important;}
 </style></head>
 <body>
+<__S_OPEN__>(function(){
+ if(window.__glassInit)return;window.__glassInit=1;
+ var G='html body .glass-all.glass-all';
+ var css=G+'{background:linear-gradient(180deg,rgba(255,255,255,.30) 0%,rgba(255,255,255,.06) 46%,rgba(255,255,255,0) 52%),linear-gradient(180deg,rgb(var(--gc)) 0%,rgb(var(--gd)) 100%) !important;border:1px solid rgba(255,255,255,.38) !important;color:var(--gt,#fff) !important;-webkit-backdrop-filter:blur(10px) saturate(1.5);backdrop-filter:blur(10px) saturate(1.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(255,255,255,.18),0 3px 8px rgba(var(--gs),var(--ga)) !important;text-shadow:none;}'
+ +G+':hover:not(:disabled){filter:brightness(1.12) saturate(1.1);}'
+ +G+':disabled{opacity:.5;}'
+ +'html body .glass-del.glass-del{background:linear-gradient(180deg,rgba(255,255,255,.24) 0%,rgba(255,255,255,.05) 46%,rgba(255,255,255,0) 52%),linear-gradient(180deg,rgb(239,68,68) 0%,rgb(220,38,38) 100%) !important;border:1px solid rgba(255,255,255,.4) !important;color:#fff !important;-webkit-backdrop-filter:blur(10px) saturate(1.5);backdrop-filter:blur(10px) saturate(1.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(255,255,255,.18),0 3px 8px rgba(220,38,38,.35) !important;text-shadow:none;}'
+ +'html body .glass-del.glass-del:hover:not(:disabled){filter:brightness(1.15);}html body .glass-del.glass-del:disabled{opacity:.5;}html body .glass-del.glass-del *{color:inherit;}';
+ var st=document.createElement('style');st.id='glass-css';st.textContent=css;(document.head||document.documentElement).appendChild(st);
+ var RX=/delet|trash|\uD83D\uDDD1|clear all/i, NX=/cancel|close|back|^no$/i;
+ function isDel(el,t){
+  if(NX.test(t))return false;
+  var s=[t,el.title||'',el.getAttribute('aria-label')||'',el.id||'',typeof el.className==='string'?el.className:'',el.getAttribute('onclick')||''].join(' ');
+  if(RX.test(s))return true;
+  var h=el.innerHTML||'';return h.indexOf('fa-trash')>-1||h.indexOf('M10 11v6')>-1||h.indexOf('M19 6l-1 14')>-1;
+ }
+ function rgb(str){var m=/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s\/]+([\d.]+))?/.exec(str||'');return m?[+m[1],+m[2],+m[3],m[4]===undefined?1:+m[4]]:null;}
+ var SEL='button,.ab,[role="button"],a[class*="btn"],input[type="button"],input[type="submit"],.badge,.nav-count-badge,.tbl-badge,.dash-chart-badge,.tab-rt-count';
+ function run(){
+  try{document.querySelectorAll(SEL).forEach(function(el){
+   var t=(el.textContent||'').trim();
+   if(t.length>40||el.children.length>4){if(el.classList.contains('glass-all')||el.classList.contains('glass-del'))el.classList.remove('glass-all','glass-del');return;}
+   if((el.classList.contains('glass-all')&&el.style.getPropertyValue('--gc'))||el.classList.contains('glass-del'))return;
+   if(el.classList.contains('glass-all'))el.classList.remove('glass-all');
+   if(isDel(el,t)){el.classList.add('glass-del');return;}
+   if(el.classList.contains('glass-del'))el.classList.remove('glass-del');
+   var cs=getComputedStyle(el),c=null;
+   if(cs.backgroundImage&&cs.backgroundImage!=='none')c=rgb(cs.backgroundImage);
+   if(!c||c[3]<.5){var b=rgb(cs.backgroundColor);c=(b&&b[3]>=.5)?b:null;}
+   if(!c)return;
+   var lum=(0.299*c[0]+0.587*c[1]+0.114*c[2])/255,light=lum>0.72;
+   var k1=1,k2=light?1:0.95;
+   el.style.setProperty('--gc',Math.round(c[0]*k1)+','+Math.round(c[1]*k1)+','+Math.round(c[2]*k1));
+   el.style.setProperty('--gd',Math.round(c[0]*k2)+','+Math.round(c[1]*k2)+','+Math.round(c[2]*k2));
+   el.style.setProperty('--gt',light?'#0f2a5c':'#fff');
+   el.style.setProperty('--gts','none');
+   el.style.setProperty('--gs',light?'15,42,92':c[0]+','+c[1]+','+c[2]);
+   el.style.setProperty('--ga',light?'.22':'.4');
+   el.classList.add('glass-all');
+  });}catch(e){}
+ }
+ var t=0;function soon(){if(t)return;t=1;Promise.resolve().then(function(){t=0;run();});}
+ try{new MutationObserver(soon).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+ setInterval(soon,2000);document.addEventListener('DOMContentLoaded',soon);soon();
+})();<__S_CLOSE__>
+
 
 <!-- LOGIN SCREEN -->
 <div id="loginScreen">
@@ -12577,7 +13377,7 @@ header,.bottom-tab-bar{background-image:
         }
 
         const isAdmin = isAdminUser(currentUser);
-const canDelOngoing = ['admin','rupchan','amit','tamim'].includes(currentUser.username);
+const canDelOngoing = (['admin','rupchan','amit','tamim'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim'));
 const isEngineerOrAdmin = isAdmin || currentUser.role === 'engineer';
 document.getElementById('toggleDeleteBtn').style.display = canDelOngoing ? 'inline-flex' : 'none';
         document.getElementById('confirmDeleteBtn').style.display = 'none';
@@ -12585,10 +13385,10 @@ document.getElementById('toggleDeleteBtn').style.display = canDelOngoing ? 'inli
         document.getElementById('confirmDeleteCompletedBtn').style.display = 'none';
         document.getElementById('downloadPdfBtn').style.display = isEngineerOrAdmin ? 'inline-flex' : 'none';
 document.getElementById('downloadExcelBtn').style.display = isAdmin ? 'inline-flex' : 'none';
-const canDelAtm = ['admin','tamim','rupchan','amit'].includes(currentUser.username);
+const canDelAtm = (['admin','tamim','rupchan','amit'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim'));
 const atmDelBtn = document.getElementById('toggleDeleteAtmBtn');
 if (atmDelBtn) atmDelBtn.style.display = canDelAtm ? 'inline-flex' : 'none';
-const canDelLeave = ['admin','tamim','rupchan','amit'].includes(currentUser.username);
+const canDelLeave = (['admin','tamim','rupchan','amit'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim'));
 const leaveDelBtn = document.getElementById('toggleDeleteLeaveBtn');
 if (leaveDelBtn) leaveDelBtn.style.display = canDelLeave ? 'inline-flex' : 'none';
 const isLeaveAdmin = isAdminUser(currentUser);
@@ -12806,7 +13606,7 @@ loadLeaveEntries();
                 <td><span class="badge bg-${t.person.toLowerCase()}">${t.person}</span></td>
                 <td><span class="badge" style="--chip-color:#4338ca;">${assignedBy}</span></td>
                 <td class="status-working-cell"><span class="status-working"><i class="fas fa-spinner fa-pulse"></i> Working</span></td>
-<td>${['admin','amit','rupchan','tamim'].includes(currentUser.username) ? `<button class="btn-edit" onclick="openEditModal(${t.id})" title="Edit"><i class="fas fa-pen"></i></button>` : '—'}</td></tr>`;
+<td>${(['admin','amit','rupchan','tamim'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim')) ? `<button class="btn-edit" onclick="openEditModal(${t.id})" title="Edit"><i class="fas fa-pen"></i></button>` : '—'}</td></tr>`;
             }).join('');
 
         const st = document.getElementById('filterTech').value;
@@ -12961,7 +13761,7 @@ loadLeaveEntries();
     const DUTY_VIEW_ACCESS = ['amit', 'tamim', 'bashudeb', 'test', 'testing'];
     function canViewDuty(user) {
         if (!user) return false;
-        return canManageDuty(user) || DUTY_VIEW_ACCESS.includes(String(user.username || '').trim().toLowerCase());
+        return canManageDuty(user) || (DUTY_VIEW_ACCESS.includes(String(user.username || '').trim().toLowerCase()) || ((JSON.parse(localStorage.getItem('l3_users')||'{}')[String(user.username||'').trim().toLowerCase()]||{}).accessLike==='amit-tamim'));
     }
     // 4 distinct colours, one per technician (fallback palette for any technician added later)
     const DUTY_COLORS = { sumon: '#0f766e', alamin: '#1d4ed8', nahid: '#7e22ce', fahim: '#c2410c' };
@@ -13755,7 +14555,7 @@ function openEditModal(id) {
     if (!task) return;
     // Kept in sync with the button-visibility list in renderAll() -- only these
     // accounts may edit ongoing tickets, regardless of who it's assigned to.
-    const canEdit = ['admin','amit','rupchan','tamim'].includes(currentUser.username);
+    const canEdit = (['admin','amit','rupchan','tamim'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim'));
     if (!canEdit) { showPopup('warning','Access Denied','Only Admin, Amit, Rupchan or Tamim can edit ongoing tasks.'); return; }
 
     _editingTaskId = id;
@@ -14953,6 +15753,9 @@ tbody tr:nth-child(even){background:rgba(26,79,160,.13);}
 tbody td{padding:5px 8px;vertical-align:middle;text-align:center;font-weight:600;font-size:12px;font-family:'Merriweather',serif;color:var(--text);white-space:nowrap;}
 .ts{font-family:'Merriweather',serif;color:var(--teal);font-size:12px;font-weight:700;white-space:nowrap;letter-spacing:.2px;}
 .tn{font-weight:700;color:var(--text);font-size:12px;font-family:'Merriweather',serif;white-space:nowrap;min-width:240px;}
+.tk-chip{display:inline-block;margin-top:3px;padding:1px 8px;border-radius:10px;background:rgba(236,72,153,.12);border:1px solid rgba(236,72,153,.4);color:#be185d;font:800 10.5px 'Plus Jakarta Sans',sans-serif;letter-spacing:.2px;}
+.tk-chip .tk-cl{color:#6b7fa6;font-weight:700;}
+.tk-sub{margin-top:2px;font:700 10px 'Plus Jakarta Sans',sans-serif;color:#be185d;letter-spacing:.2px;white-space:nowrap;line-height:1.2;}
 .tbr{font-size:10px;color:var(--purple);font-weight:700;white-space:nowrap;font-family:'Merriweather',serif;}
 .tm{color:var(--text2);font-size:12px;font-weight:600;white-space:nowrap;font-family:'Merriweather',serif;}
 .tt{font-size:12px;color:var(--accent2);white-space:nowrap;font-family:'Merriweather',serif;font-weight:700;letter-spacing:.2px;}
@@ -15136,8 +15939,9 @@ tbody td{padding:5px 8px;vertical-align:middle;text-align:center;font-weight:600
 }
 
 mark{background:rgba(59,130,246,.2);color:var(--accent);border-radius:2px;padding:0 1px;font-weight:800;}
-tr.provided-highlight,tr.provided-highlight td{background:rgba(239,108,0,.36) !important;}
-tr.provided-highlight:hover,tr.provided-highlight:hover td{background:rgba(239,108,0,.44) !important;}
+tr.provided-highlight,tr.provided-highlight td{background:#bfd9ff !important;}
+tr.provided-highlight td:first-child{box-shadow:inset 5px 0 0 #2563eb !important;}
+tr.provided-highlight:hover,tr.provided-highlight:hover td{background:#a8cbff !important;}
 ::-webkit-scrollbar{width:5px;height:5px;}
 ::-webkit-scrollbar-track{background:rgba(221,232,248,.5);}
 ::-webkit-scrollbar-thumb{background:var(--border2);border-radius:3px;}
@@ -15438,6 +16242,38 @@ tr.provided-highlight:hover,tr.provided-highlight:hover td{background:rgba(239,1
 .del-reason-cancel:hover{color:var(--text);border-color:var(--accent);}
 .del-reason-confirm{flex:1;padding:11px;background:linear-gradient(135deg,#b91c1c,#ef4444);color:#fff;border:none;border-radius:9px;font-family:'outfit',sans-serif;font-size:13px;font-weight:700;cursor:pointer;transition:all .2s;box-shadow:0 3px 12px rgba(185,28,28,.25);}
 .del-reason-confirm:hover{box-shadow:0 5px 20px rgba(185,28,28,.4);transform:translateY(-1px);}
+
+/* ===== ADMIN-ONLY BADGE DELETE ICON + MODAL ===== */
+.bd-pagebtn{display:inline-flex;align-items:center;gap:5px;margin-left:auto;padding:5px 11px;background:linear-gradient(135deg,#b91c1c,#ef4444);color:#fff;border:none;border-radius:8px;font-family:'outfit',sans-serif;font-size:11px;font-weight:700;cursor:pointer;box-shadow:0 3px 12px rgba(185,28,28,.3);white-space:nowrap;transition:all .18s;}
+.bd-pagebtn:hover{box-shadow:0 5px 18px rgba(185,28,28,.45);transform:translateY(-1px);}
+.sh .bd-pagebtn{margin-left:0;}
+/* sidebar: full labels + full numbers */
+.sidebar .tab .tab-label{overflow:visible !important;text-overflow:clip !important;flex:0 1 auto;}
+.sidebar .tab .badge{flex-shrink:0 !important;margin-left:auto;}
+#bdModal{position:fixed;inset:0;z-index:5200;background:rgba(10,25,60,.6);display:none;align-items:center;justify-content:center;backdrop-filter:blur(5px);}
+#bdModal.open{display:flex;}
+.bd-box{background:#fff;border-radius:16px;padding:20px 22px 18px;width:min(1500px,98vw);height:94vh;max-height:94vh;display:flex;flex-direction:column;box-shadow:0 16px 56px rgba(0,0,0,.3);animation:pop .18s ease both;font-family:'Plus Jakarta Sans',sans-serif;}
+.bd-title{font-family:'outfit',sans-serif;font-size:16px;font-weight:800;color:#b91c1c;display:flex;align-items:center;gap:8px;}
+.bd-sub{font-size:11.5px;color:var(--muted);margin:3px 0 12px;line-height:1.5;}
+.bd-ctrl{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:10px;}
+.bd-ctrl label{font-size:11.5px;font-weight:700;color:var(--text2);display:flex;align-items:center;gap:6px;}
+.bd-ctrl select,.bd-ctrl input[type=text],.bd-ctrl input[type=date]{padding:6px 9px;border:1.5px solid var(--border);border-radius:8px;font-size:12px;font-weight:600;font-family:inherit;color:var(--text);background:#fff;outline:none;}
+.bd-list{flex:1 1 auto;min-height:0;overflow:auto;border:1.5px solid var(--border);border-radius:10px;}
+.bd-list table{width:100%;border-collapse:collapse;font-size:11.5px;}
+.bd-list th{position:sticky;top:0;background:#eaf1fc;color:var(--text2);text-align:left;padding:7px 9px;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;z-index:1;}
+.bd-list td{white-space:nowrap;padding:6px 9px;border-top:1px solid rgba(26,79,160,.08);font-weight:600;color:var(--text);}
+.bd-list tr.bd-locked td{opacity:.5;background:rgba(16,185,129,.07);}
+.bd-list tr:hover:not(.bd-locked) td{background:rgba(239,68,68,.06);}
+.bd-foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;}
+.bd-info{font-size:12px;font-weight:700;color:var(--text2);margin-right:auto;}
+.bd-btn{padding:9px 16px;border-radius:9px;border:none;font-family:'outfit',sans-serif;font-size:12.5px;font-weight:700;cursor:pointer;transition:all .2s;}
+.bd-btn.cancel{background:rgba(221,232,248,.9);color:var(--text2);border:1px solid var(--border);}
+.bd-btn.sel{background:linear-gradient(135deg,#d97706,#f59e0b);color:#fff;}
+.bd-btn.all{background:linear-gradient(135deg,#b91c1c,#ef4444);color:#fff;box-shadow:0 3px 12px rgba(185,28,28,.25);}
+.bd-btn:disabled{opacity:.4;cursor:not-allowed;box-shadow:none;}
+
+
+
 
 /* === LAN UNIFIED PANEL === */
 .lan-unified-wrap{padding:4px 0 0;}
@@ -15759,8 +16595,162 @@ tbody td,table,thead th{border-color:rgba(111,154,224,.26) !important;}
 .sidebar .tab.active:hover{transform:translateY(-2px) !important;}
 .sidebar .tab:hover .tab-label{letter-spacing:.8px !important;}
 </style>
+<style id="manage-compact">
+/* ===== Manage System: compact header + richer buttons ===== */
+#manageContent{display:flex;flex-wrap:wrap;align-items:center;column-gap:18px;row-gap:0;}
+#manageContent>.sh{flex:0 0 auto;margin:0 0 10px !important;}
+#manageContent>.sh .st{font-size:17px;}
+#manageContent>.manage-subtabs{flex:1 1 auto;margin:0 0 10px !important;gap:6px;}
+#manageContent>[id^="msub-panel-"]{flex:0 0 100%;min-width:0;}
+.manage-subtab{
+  padding:6px 14px;font-size:12px;border-radius:999px;gap:6px;
+  color:#1a3a7a;border:1.5px solid rgba(26,79,160,.28);
+  background:linear-gradient(180deg,#ffffff 0%,#e8f1ff 100%);
+  box-shadow:0 2px 6px rgba(26,79,160,.14),inset 0 1px 0 #fff;
+}
+.manage-subtab svg{color:#1a6fd0;}
+.manage-subtab:hover:not(.active){
+  background:linear-gradient(180deg,#f4f9ff 0%,#d6e8ff 100%);
+  border-color:#1a6fd0;color:#0b3a85;
+  box-shadow:0 3px 10px rgba(26,79,160,.25),inset 0 1px 0 #fff;
+}
+.manage-subtab.active{
+  color:#fff;border-color:#0a4a9a;
+  background:linear-gradient(180deg,rgba(255,255,255,.28) 0%,rgba(255,255,255,0) 50%),linear-gradient(135deg,#1a4fa0 0%,#0077b6 100%);
+  box-shadow:0 4px 14px rgba(0,119,182,.45),inset 0 1px 0 rgba(255,255,255,.35);
+}
+.manage-subtab.active svg{color:#fff;}
+.manage-subtab .subtab-badge{padding:1px 7px;font-size:9.5px;border-radius:999px;background:#1a4fa0;color:#fff;box-shadow:0 1px 3px rgba(26,79,160,.4);}
+.manage-subtab.active .subtab-badge{background:#fff;color:#0a4a9a;}
+/* Unassigned header row */
+#msub-panel-unassigned>.sh{margin-bottom:8px !important;gap:6px;}
+#msub-panel-unassigned .st{font-size:14.5px !important;}
+#msub-panel-unassigned .sw{display:flex;align-items:center;gap:8px;}
+#unSearch{width:190px !important;padding:5px 12px !important;font-size:12px !important;border-radius:999px !important;
+  box-shadow:0 2px 6px rgba(26,79,160,.10),inset 0 1px 2px rgba(26,79,160,.06);}
+#unBulkDelBtn{margin-left:0 !important;padding:6px 14px !important;font-size:12px !important;border-radius:999px !important;gap:6px;
+  letter-spacing:.3px;border:1px solid #9b1111 !important;
+  background:linear-gradient(180deg,rgba(255,255,255,.38) 0%,rgba(255,255,255,0) 52%),linear-gradient(180deg,#ff5d5d 0%,#d81b2a 100%) !important;
+  box-shadow:0 3px 10px rgba(216,27,42,.40),inset 0 1px 0 rgba(255,255,255,.5) !important;}
+#unBulkDelBtn:hover{filter:brightness(1.08) saturate(1.1);}
+#msub-panel-unassigned .tbl-wrap{margin-top:0;overflow-x:auto;}
+#unWrap table td,#unWrap table th{white-space:nowrap;}
+#unWrap .ar{flex-wrap:nowrap !important;justify-content:center;gap:4px;}
+#unWrap .ar .ab{padding:3px 9px;flex:0 0 auto;}
+#unWrap table.un-fixed{table-layout:fixed;width:100%;min-width:900px;}
+#unWrap .un-w-n{width:46px;}
+#unWrap .un-w-s{width:150px;}
+#unWrap .un-w-d{width:112px;}
+#unWrap .un-w-a{width:300px;}
+#unWrap .un-w-x{width:56px;}
+#unWrap table.un-fixed td{overflow:hidden;text-overflow:ellipsis;}
+#unWrap table.un-fixed td:nth-child(5){white-space:normal;word-break:break-word;}
+/* buttons stay perfectly still: no move / shrink on hover or press */
+#unWrap .ab,#unWrap .ab:hover,#unWrap .ab:active,#unWrap .ab:focus{transform:none !important;transition:none !important;animation:none !important;}
+#unWrap .ab:not(.x){min-width:62px;text-align:center;}
+#unWrap .ab.x{min-width:0 !important;width:30px;height:26px;padding:0 !important;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;}
+#unWrap td.tm{white-space:normal;}
+#unWrap td.tm[style*="nowrap"]{white-space:nowrap;}
+@media (max-width:760px){#manageContent>.sh{flex:0 0 100%;}}
+</style>
+<style id="no-blink">
+html body .glass-all.glass-all,html body .glass-del.glass-del{-webkit-backdrop-filter:none !important;backdrop-filter:none !important;}
+html body .glass-all.glass-all:hover:not(:disabled),html body .glass-del.glass-del:hover:not(:disabled){filter:none !important;}
+/* ===== No blinking / pulsing on buttons, icons, badges, status labels ===== */
+button,button *,.ab,[role="button"],a[class*="btn"],input[type="button"],input[type="submit"],
+.badge,.tbl-badge,.nav-count-badge,.tab-rt-count,.dash-chart-badge,.subtab-badge,
+.rt-running-live,.rt-status-btn,.status,.status-working,.tag-e,
+.fb-dot,.live-dot,.sync-indicator,.glass-all,.glass-del,
+i.ti:not([class*="loader"]),svg:not([class*="spin"]){
+  animation:none !important;
+}
+.nav-count-badge::before,.nav-count-badge::after,.tab-rt-count::before,.tab-rt-count::after,
+button::before,button::after,.ab::before,.ab::after{animation:none !important;}
+#syncDot .live-dot,#syncDot.shimmer-sync .live-dot{animation:none !important;}
+/* keep loading spinners spinning (they are not blinking) */
+.ti-loader-2,[class*="spin"]{animation:spin 1s linear infinite !important;}
+</style>
+<style id="eng-rows-da-theme">
+/* ===== Engineer pages: Provided rows blue, every other row white ===== */
+#engPagesContainer tbody tr:not(.provided-highlight),
+#engPagesContainer tbody tr:not(.provided-highlight) td{background:#ffffff !important;}
+#engPagesContainer tbody tr:not(.provided-highlight):hover,
+#engPagesContainer tbody tr:not(.provided-highlight):hover td{background:#f3f8ff !important;}
+#engPagesContainer tbody tr.provided-highlight,
+#engPagesContainer tbody tr.provided-highlight td{background:#bfd9ff !important;}
+#engPagesContainer tbody tr.provided-highlight:hover,
+#engPagesContainer tbody tr.provided-highlight:hover td{background:#a8cbff !important;}
+#engPagesContainer tbody tr.provided-highlight td:first-child{box-shadow:inset 5px 0 0 #2563eb !important;}
+
+</style>
+<style id="del-icons-search">
+/* ===== Every row-delete button = same small red glossy square with a white trash icon ===== */
+html body button[onclick*="delDev("],html body button[onclick*="delDone("],html body button[onclick*="delPool("],html body button[onclick*="permDeleteItem("],html body button[onclick*="deleteLanHistEntry("],html body button[onclick*="deleteLanOthersHistEntry("]{
+  display:inline-flex !important;align-items:center;justify-content:center;
+  width:30px !important;min-width:30px !important;height:26px !important;padding:0 !important;margin:0 !important;
+  font-size:0 !important;line-height:0 !important;color:transparent !important;text-shadow:none !important;
+  border-radius:8px !important;border:1px solid #b91c1c !important;cursor:pointer;
+  background:linear-gradient(180deg,rgba(255,255,255,.42) 0%,rgba(255,255,255,.08) 48%,rgba(255,255,255,0) 52%),linear-gradient(180deg,#ff6b6b 0%,#e11d2e 100%) !important;
+  box-shadow:0 3px 8px rgba(225,29,46,.40),inset 0 1px 0 rgba(255,255,255,.5) !important;
+  -webkit-backdrop-filter:none !important;backdrop-filter:none !important;filter:none !important;transform:none !important;
+}
+html body button[onclick*="delDev("]::before,html body button[onclick*="delDone("]::before,html body button[onclick*="delPool("]::before,html body button[onclick*="permDeleteItem("]::before,html body button[onclick*="deleteLanHistEntry("]::before,html body button[onclick*="deleteLanOthersHistEntry("]::before{content:'';display:block;width:14px;height:14px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='3 6 5 6 21 6'/%3E%3Cpath d='M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6'/%3E%3Cpath d='M10 11v6'/%3E%3Cpath d='M14 11v6'/%3E%3Cpath d='M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2'/%3E%3C/svg%3E") center/contain no-repeat;}
+html body button[onclick*="delDev("]:hover,html body button[onclick*="delDone("]:hover,html body button[onclick*="delPool("]:hover,html body button[onclick*="permDeleteItem("]:hover,html body button[onclick*="deleteLanHistEntry("]:hover,html body button[onclick*="deleteLanOthersHistEntry("]:hover{filter:brightness(1.08) saturate(1.1) !important;}
+/* Search box on Done List / Deleted Items (same look as the Unassigned search) */
+.pg-search{width:200px;padding:5px 12px;font-size:12px;background:rgba(255,255,255,.95);border:1.5px solid var(--border2);color:var(--text);border-radius:999px;outline:none;font-family:'Plus Jakarta Sans',sans-serif;font-weight:600;box-shadow:0 2px 6px rgba(26,79,160,.10),inset 0 1px 2px rgba(26,79,160,.06);}
+.pg-search:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--glow);}
+.pg-search,#unSearch,#sb,.eng-search{color:#14265e !important;-webkit-text-fill-color:#14265e;}
+.pg-search::placeholder,#unSearch::placeholder{color:#7a8fb5 !important;-webkit-text-fill-color:#7a8fb5;opacity:1;}
+#page-done .sw,#page-deleted-view .sw{display:flex;align-items:center;gap:8px;}
+</style>
 </head>
 <body>
+<__S_OPEN__>(function(){
+ if(window.__glassInit)return;window.__glassInit=1;
+ var G='html body .glass-all.glass-all';
+ var css=G+'{background:linear-gradient(180deg,rgba(255,255,255,.30) 0%,rgba(255,255,255,.06) 46%,rgba(255,255,255,0) 52%),linear-gradient(180deg,rgb(var(--gc)) 0%,rgb(var(--gd)) 100%) !important;border:1px solid rgba(255,255,255,.38) !important;color:var(--gt,#fff) !important;-webkit-backdrop-filter:blur(10px) saturate(1.5);backdrop-filter:blur(10px) saturate(1.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(255,255,255,.18),0 3px 8px rgba(var(--gs),var(--ga)) !important;text-shadow:none;}'
+ +G+':hover:not(:disabled){filter:brightness(1.12) saturate(1.1);}'
+ +G+':disabled{opacity:.5;}'
+ +'html body .glass-del.glass-del{background:linear-gradient(180deg,rgba(255,255,255,.24) 0%,rgba(255,255,255,.05) 46%,rgba(255,255,255,0) 52%),linear-gradient(180deg,rgb(239,68,68) 0%,rgb(220,38,38) 100%) !important;border:1px solid rgba(255,255,255,.4) !important;color:#fff !important;-webkit-backdrop-filter:blur(10px) saturate(1.5);backdrop-filter:blur(10px) saturate(1.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(255,255,255,.18),0 3px 8px rgba(220,38,38,.35) !important;text-shadow:none;}'
+ +'html body .glass-del.glass-del:hover:not(:disabled){filter:brightness(1.15);}html body .glass-del.glass-del:disabled{opacity:.5;}html body .glass-del.glass-del *{color:inherit;}';
+ var st=document.createElement('style');st.id='glass-css';st.textContent=css;(document.head||document.documentElement).appendChild(st);
+ var RX=/delet|trash|\uD83D\uDDD1|clear all/i, NX=/cancel|close|back|^no$/i;
+ function isDel(el,t){
+  if(NX.test(t))return false;
+  var s=[t,el.title||'',el.getAttribute('aria-label')||'',el.id||'',typeof el.className==='string'?el.className:'',el.getAttribute('onclick')||''].join(' ');
+  if(RX.test(s))return true;
+  var h=el.innerHTML||'';return h.indexOf('fa-trash')>-1||h.indexOf('M10 11v6')>-1||h.indexOf('M19 6l-1 14')>-1;
+ }
+ function rgb(str){var m=/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s\/]+([\d.]+))?/.exec(str||'');return m?[+m[1],+m[2],+m[3],m[4]===undefined?1:+m[4]]:null;}
+ var SEL='button,.ab,[role="button"],a[class*="btn"],input[type="button"],input[type="submit"],.badge,.nav-count-badge,.tbl-badge,.dash-chart-badge,.tab-rt-count';
+ function run(){
+  try{document.querySelectorAll(SEL).forEach(function(el){
+   var t=(el.textContent||'').trim();
+   if(t.length>40||el.children.length>4){if(el.classList.contains('glass-all')||el.classList.contains('glass-del'))el.classList.remove('glass-all','glass-del');return;}
+   if((el.classList.contains('glass-all')&&el.style.getPropertyValue('--gc'))||el.classList.contains('glass-del'))return;
+   if(el.classList.contains('glass-all'))el.classList.remove('glass-all');
+   if(isDel(el,t)){el.classList.add('glass-del');return;}
+   if(el.classList.contains('glass-del'))el.classList.remove('glass-del');
+   var cs=getComputedStyle(el),c=null;
+   if(cs.backgroundImage&&cs.backgroundImage!=='none')c=rgb(cs.backgroundImage);
+   if(!c||c[3]<.5){var b=rgb(cs.backgroundColor);c=(b&&b[3]>=.5)?b:null;}
+   if(!c)return;
+   var lum=(0.299*c[0]+0.587*c[1]+0.114*c[2])/255,light=lum>0.72;
+   var k1=1,k2=light?1:0.95;
+   el.style.setProperty('--gc',Math.round(c[0]*k1)+','+Math.round(c[1]*k1)+','+Math.round(c[2]*k1));
+   el.style.setProperty('--gd',Math.round(c[0]*k2)+','+Math.round(c[1]*k2)+','+Math.round(c[2]*k2));
+   el.style.setProperty('--gt',light?'#0f2a5c':'#fff');
+   el.style.setProperty('--gts','none');
+   el.style.setProperty('--gs',light?'15,42,92':c[0]+','+c[1]+','+c[2]);
+   el.style.setProperty('--ga',light?'.22':'.4');
+   el.classList.add('glass-all');
+  });}catch(e){}
+ }
+ var t=0;function soon(){if(t)return;t=1;Promise.resolve().then(function(){t=0;run();});}
+ try{new MutationObserver(soon).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+ setInterval(soon,2000);document.addEventListener('DOMContentLoaded',soon);soon();
+})();<__S_CLOSE__>
+
 
 <!-- TOP NAV -->
 <div class="nav">
@@ -15878,7 +16868,8 @@ tbody td,table,thead th{border-color:rgba(111,154,224,.26) !important;}
 
     <!-- DONE -->
     <div class="page" id="page-done">
-      <div class="sh"><div class="st">☑️ Done <span>List</span></div></div>
+      <div class="sh"><div class="st">☑️ Done <span>List</span></div>
+        <div class="sw" style="margin-left:auto;"><input id="doneSearch" type="text" placeholder="🔍 Search serial / item..." oninput="renderAll()" class="pg-search"></div></div>
       <div class="tbl-wrap" id="doneWrap"></div>
     </div>
 
@@ -16043,6 +17034,7 @@ tbody td,table,thead th{border-color:rgba(111,154,224,.26) !important;}
                font-family:'Plus Jakarta Sans',sans-serif;font-weight:600;"
         onfocus="this.style.borderColor='var(--accent)';this.style.boxShadow='0 0 0 3px var(--glow)'"
         onblur="this.style.borderColor='var(--border2)';this.style.boxShadow='none'">
+      <button type="button" id="unBulkDelBtn" class="bd-pagebtn" style="display:none;margin-left:8px;" title="Delete data (Admin only)" onclick="event.stopPropagation();openBadgeDel('unassigned')"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg> Delete</button>
     </div>
   </div>
   <div class="tbl-wrap" id="unWrap"></div>
@@ -16252,6 +17244,17 @@ tbody td,table,thead th{border-color:rgba(111,154,224,.26) !important;}
 </div>
 
 <div id="toast"></div>
+<__S_OPEN__>
+/* FIX: stale local copy (old Sheets/July data) must never be merged back into Firebase. One time per browser:
+   keep the old copy aside (inv7_stale_copy, used by the recovery below) and start from Firebase's live data. */
+(function(){try{
+  if(localStorage.getItem('inv7_fix_dec3'))return;
+  var o={inv7:localStorage.getItem('inv7'),base:localStorage.getItem('inv7_base'),dirty:localStorage.getItem('inv7_dirty'),at:Date.now()};
+  localStorage.setItem('inv7_stale_copy',JSON.stringify(o));
+  localStorage.removeItem('inv7');localStorage.removeItem('inv7_base');localStorage.removeItem('inv7_dirty');
+  localStorage.setItem('inv7_fix_dec3',String(Date.now()));
+}catch(e){}})();
+<__S_CLOSE__>
 <__S_OPEN__ type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getDatabase, ref, set, onValue, runTransaction, remove, get } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
@@ -16273,6 +17276,7 @@ tbody td,table,thead th{border-color:rgba(111,154,224,.26) !important;}
   window._firebaseSet = set;
   window._firebaseOnValue = onValue;
   window._firebaseTx = runTransaction;
+  window._firebaseGet = get;
   window._firebaseReady = true;
 
   // ── 1) Inventory real-time sync
@@ -16658,6 +17662,20 @@ let D={unassigned:[],deleted:[],done:[],serialLog:{}};
 ensureEngKeys();
 
 // ── SERIAL / MAC HISTORY LOG ───────────────────────────────────────────
+function unAddedISO(it){
+  if(!it)return '';
+  if(it.dateAdded)return it.dateAdded;
+  if(it.date)return it.date;
+  const lg=(D.serialLog&&D.serialLog[it.serial])||[];
+  const en=lg.find(x=>x.action==='Entry');
+  return en?en.date:'';
+}
+function unAddedFmt(it){
+  const iso=unAddedISO(it);if(!iso)return '—';
+  const d=new Date(iso);if(isNaN(d))return '—';
+  const m=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return String(d.getDate()).padStart(2,'0')+' '+m[d.getMonth()]+' '+d.getFullYear();
+}
 function logSerial(serial,action,detail){
   if(!serial)return;
   if(!D.serialLog)D.serialLog={};
@@ -16907,7 +17925,7 @@ async function pushNow(){
   }catch(err){setSheetsIndicator('error');}
 }
 async function pullFromSheets(force){
-  if(typeof _fbGood==='function' && _fbGood()) return false;   // Firebase is primary; Sheets is a backup copy only
+  if(window._firebaseReady || (typeof _fbGood==='function' && _fbGood())) return false;   // Firebase is primary; Sheets is a backup copy only (never adopt it: it can be stale)
   const url=getUrl();if(!url)return false;
   try{
     const resp=await fetch(url+'?action=getData',{method:'GET',cache:'no-store'});
@@ -17004,6 +18022,7 @@ function saveNewItem(){
   const hidIdx=HIDDEN_ITEMS.indexOf(val);if(hidIdx!==-1){HIDDEN_ITEMS.splice(hidIdx,1);saveHiddenItems();}CUSTOM_ITEMS.push(val);saveCustomItems();document.getElementById('newItemInput').value='';renderItemDeleteDropdown();toast(`✅ "${val}" added to item list`);
 }
 function deleteSelectedItem(){
+  if(_currentUser!=='admin'){authError();return;}
   const sel=document.getElementById('deleteItemSelect');
   const nm=sel.value;
   if(!nm){toast('⚠️ Please select an item to delete');return;}
@@ -17014,6 +18033,7 @@ function deleteSelectedItem(){
   renderItemDeleteDropdown();renderAll();toast(`🗑 "${nm}" removed from item list`);
 }
 function deleteCustomItem(i){
+  if(_currentUser!=='admin'){authError();return;}
   const nm=CUSTOM_ITEMS[i];if(!confirm(`Remove "${nm}"?`))return;
   CUSTOM_ITEMS.splice(i,1);saveCustomItems();
   if(!HIDDEN_ITEMS.includes(nm)){HIDDEN_ITEMS.push(nm);saveHiddenItems();}
@@ -17213,6 +18233,7 @@ function clearAllDeleted(){
   toast(`🗑 ${count} item(s) cleared — still in Sheets`);
 }
 function permDeleteItem(id){
+  if(_currentUser!=='admin'){authError();return;}
   if(!confirm('Permanently delete this item?\nIt cannot be restored.')) return;
   D.deleted = (D.deleted||[]).filter(x => x.id !== id);
   save();
@@ -17222,7 +18243,7 @@ function permDeleteItem(id){
 function sq(){
   const activePage=document.querySelector('.page.active');
   if(activePage){
-    const inp=activePage.querySelector('#sb, .eng-search');
+    const inp=activePage.querySelector('#sb, .eng-search, #doneSearch');
     if(inp)return inp.value.trim().toLowerCase();
   }
   return '';
@@ -17251,6 +18272,7 @@ ENGS.forEach(eng => {
 document.getElementById('b-radio').textContent = radioCount;
 const dvBadge=document.getElementById('b-deleted-view');
   if(dvBadge) dvBadge.textContent=(D.deleted||[]).length;
+  try{bdRefreshIcons();bdAdminOnlyUI();}catch(_){}
 
   const all=[...(D.unassigned||[]),...(D.done||[]),...ENGS.flatMap(eng=>D[eng]||[])];
   const dataNms=[...new Set(all.map(i=>i.name).filter(Boolean))];
@@ -17270,7 +18292,7 @@ const dvBadge=document.getElementById('b-deleted-view');
     const engQ = prevSearch.trim().toLowerCase();
 
     let items=D[eng]||[];
-    if(engQ)items=items.filter(i=>i.name.toLowerCase().includes(engQ)||i.serial.toLowerCase().includes(engQ));
+    if(engQ)items=items.filter(i=>i.name.toLowerCase().includes(engQ)||i.serial.toLowerCase().includes(engQ)||String(i.ticket||'').toLowerCase().includes(engQ));
     const isMyPage = _currentUser === eng;
     const sheetsIconHtml = isMyPage ? `<span class="sheets-eng-icon" title="Google Apps Script URL" onclick="openSheetsUrlModal()" style="cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:7px;background:rgba(15,157,88,.12);border:1.5px solid rgba(15,157,88,.3);margin-left:8px;vertical-align:middle;flex-shrink:0;transition:all .18s;" onmouseover="this.style.background='rgba(15,157,88,.22)'" onmouseout="this.style.background='rgba(15,157,88,.12)'"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="3" width="18" height="18" rx="3" fill="#0f9d58" opacity="0.2"/><rect x="3" y="3" width="18" height="18" rx="3" stroke="#0f9d58" stroke-width="1.8" fill="none"/><rect x="7" y="7" width="4" height="2.5" rx=".5" fill="#0f9d58"/><rect x="13" y="7" width="4" height="2.5" rx=".5" fill="#0f9d58" opacity=".7"/><rect x="7" y="11" width="4" height="2.5" rx=".5" fill="#0f9d58" opacity=".85"/><rect x="13" y="11" width="4" height="2.5" rx=".5" fill="#0f9d58" opacity=".6"/><rect x="7" y="15" width="10" height="2.5" rx=".5" fill="#0f9d58" opacity=".5"/></svg></span>` : '';
     const canDoActions = canAct('provide', eng);
@@ -17281,17 +18303,17 @@ const dvBadge=document.getElementById('b-deleted-view');
       <tbody>${items.map((it,i)=>`<tr data-status="${it.status}" class="${it.status==='Provided'?'provided-highlight':''}">
         <td class="tm">${i+1}</td>
         <td class="tn">${hl(it.name,engQ)}</td>
-        <td class="ts" style="font-weight:700;cursor:pointer;" title="Click = copy • Double-click = history" onclick="event.stopPropagation();copySerial('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,engQ)}</td>
+        <td class="ts" style="font-weight:700;cursor:pointer;" title="Click = copy • Double-click = history" onclick="event.stopPropagation();copySerial('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,engQ)}${it.ticket&&it.status==='Provided'?`<div class="tk-sub" title="Linked ticket${it.client?' · '+e(it.client):''}">${hl(it.ticket,engQ)}</div>`:''}</td>
         <td><span class="status ${it.status==='IN-Hand'?'si':it.status==='Done'?'sd':'sp'}">${it.status}</span></td>
         <td class="tm">${e(it.tech||'—')}</td>
-        <td class="tt">${fd(it.date)}</td>
+        <td class="tt">${fd(it.date)}${(it.date&&it.status==='Provided')?`<div class="tt-time" style="font-size:10px !important;font-weight:800 !important;color:#c2410c !important;line-height:1.1 !important;margin-top:1px;font-family:'Exo 2',sans-serif !important">${new Date(it.date).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:true})}</div>`:''}</td>
         <td class="tm">${e(it.remarks||'')}</td>
         <td><div class="ar">
           ${canDoActions&&it.status==='IN-Hand'?`<button class="ab p" onclick="event.stopPropagation();authGuard('provide','${eng}',()=>openProvModal('${eng}','${it.id}'))">↗ Provide</button>`:''}
           ${_currentUser==='admin'?`<button class="ab" style="background:linear-gradient(135deg,#7c3aed,#a78bfa);color:#fff;" onclick="event.stopPropagation();openShiftModal('${eng}','${it.id}')">🔀 Shift</button>`:''}
           ${canDoActions&&it.status!=='Done'?`<button class="ab d" onclick="event.stopPropagation();authGuard('done','${eng}',()=>openDM('${eng}','${it.id}'))">✅ Done</button>`:''}
           ${canDoActions&&it.status!=='IN-Hand'?`<button class="ab r" onclick="event.stopPropagation();authGuard('return','${eng}',()=>returnIH('${eng}','${it.id}'))">↩ Return</button>`:''}
-          ${canDoActions?`<button class="ab x" onclick="event.stopPropagation();authGuard('delete','${eng}',()=>delDev('${eng}','${it.id}'))">🗑</button>`:''}
+          ${(canDoActions&&_currentUser==='admin')?`<button class="ab x" onclick="event.stopPropagation();authGuard('delete','${eng}',()=>delDev('${eng}','${it.id}'))">🗑</button>`:''}
         </div></td>
       </tr>`).join('')}</tbody></table>`;
 
@@ -17340,7 +18362,7 @@ const dvBadge=document.getElementById('b-deleted-view');
     <td><span class="tag-e">${e(it.engineer||'')}</span></td>
     <td class="tt">${fd(it.date)}</td>
     <td class="tm">${e(it.remarks||'')}</td>
-    <td><button class="ab x" onclick="delDone('${it.id}')">🗑</button></td>
+    <td>${_currentUser==='admin'?`<button class="ab x" onclick="delDone('${it.id}')">🗑</button>`:''}</td>
   </tr>`).join('')}</tbody></table>`;
 
   // All Equipment
@@ -17389,15 +18411,19 @@ const dvBadge=document.getElementById('b-deleted-view');
   });
   const uw=document.getElementById('unWrap');
   if(uw){
-    if(!un.length)uw.innerHTML=`<div class="empty"><div class="ico">🔓</div><div>No unassigned devices.</div><div class="sub">Add devices from Entry to see them here.</div></div>`;
-    else uw.innerHTML=`<table><thead><tr><th>#</th><th>Item Name</th><th>Serial / MAC</th><th>Remarks</th><th>Assign To →</th><th></th></tr></thead><tbody>${un.map((it,i)=>`<tr>
+    if(!un.length){uw.__unHtml=null;uw.innerHTML=`<div class="empty"><div class="ico">🔓</div><div>No unassigned devices.</div><div class="sub">Add devices from Entry to see them here.</div></div>`;}
+    else{const _unHtml=`<table class="un-fixed"><thead><tr><th class="un-w-n">#</th><th>Item Name</th><th class="un-w-s">Serial / MAC</th><th class="un-w-d">Date Added</th><th>Remarks</th><th class="un-w-a">Assign To →</th><th class="un-w-x"></th></tr></thead><tbody>${un.map((it,i)=>`<tr>
       <td class="tm">${i+1}</td>
       <td class="tn">${hl(it.name,q)}${it._prevEngineer?`<div style="font-size:9.5px;color:var(--muted);font-weight:600;margin-top:2px;">Previously: ${e(cap(it._prevEngineer))} (deleted user)</div>`:''}</td>
       <td class="ts" style="cursor:pointer;" title="Click = copy • Double-click = history" onclick="event.stopPropagation();copySerial('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,q)}</td>
+      <td class="tm" style="color:#1a4fa0;font-weight:800;white-space:nowrap;">${unAddedFmt(it)}</td>
       <td class="tm">${e(it.remarks||'')}</td>
-      <td><div class="ar">${ENGS.filter(eng=>canAct('assign',eng)).map(eng=>`<button class="ab" onclick="authGuard('assign','${eng}',()=>assignPool('${it.id}','${eng}'))">${cap(eng)}</button>`).join('')}</div></td>
-      <td>${canAct('delete',null)?`<button class="ab x" onclick="authGuard('delete',null,()=>delPool('${it.id}'))">🗑</button>`:''}</td>
+      <td style="white-space:nowrap;"><div class="ar">${ENGS.filter(eng=>canAct('assign',eng)).map(eng=>`<button class="ab" onclick="authGuard('assign','${eng}',()=>assignPool('${it.id}','${eng}'))">${cap(eng)}</button>`).join('')}</div></td>
+      <td>${(canAct('delete',null)&&_currentUser==='admin')?`<button class="ab x" onclick="authGuard('delete',null,()=>delPool('${it.id}'))">🗑</button>`:''}</td>
     </tr>`).join('')}</tbody></table>`;
+      const _tb=uw.querySelector('table');
+      if(!(uw.__unHtml===_unHtml&&_tb&&_tb.dataset.enh)){uw.innerHTML=_unHtml;uw.__unHtml=_unHtml;}
+    }
   }
 
   // Deleted
@@ -17610,7 +18636,7 @@ function updatePreview(){
 function addPool(){
   const{name,brand,serials,remarks}=getForm();
   if(!name||!serials.length){alert('Please enter Item Name and at least one Serial!');return;}
-  serials.forEach(serial=>{D.unassigned.unshift({id:gid(),name,brand,serial,remarks});logSerial(serial,'Entry',`Added to inventory — "${name}"`);});
+  serials.forEach(serial=>{D.unassigned.unshift({id:gid(),name,brand,serial,remarks,dateAdded:new Date().toISOString()});logSerial(serial,'Entry',`Added to inventory — "${name}"`);});
   save();clearForm();renderAll();toast(`📤 ${serials.length} device(s) added to Unassigned`);
 }
 function assignPool(itemId,eng){
@@ -17624,8 +18650,9 @@ function assignPool(itemId,eng){
 function returnIH(eng,id){
   const it=(D[eng]||[]).find(x=>x.id===id);if(!it)return;
   const prevTech=it.tech||'technician';
-  it.status='IN-Hand';it.tech='';it.date=new Date().toISOString();
-  logSerial(it.serial,'Returned',`Returned from ${prevTech} to ${cap(eng)} (In-Hand)`);
+  const prevTk=it.ticket||'';
+  it.status='IN-Hand';it.tech='';it.ticket='';it.client='';it.date=new Date().toISOString();
+  logSerial(it.serial,'Returned',`Returned from ${prevTech} to ${cap(eng)} (In-Hand)`+(prevTk?` — Ticket ${prevTk} released`:''));
   save();renderAll();
   toast(`↩ ${it.serial} has been returned from ${prevTech}`);
 }
@@ -17678,7 +18705,162 @@ function confirmDone(){
 let _delPending = null;
 let _delSelectedReason = '';
 
+/* ===== ADMIN-ONLY BADGE DELETE (All Equipment / Radio / Done / Deleted) ===== */
+const BD_RADIO=['epmp cambium integrate radio sm-180','epmp cambium eforce300 with dish','epmp cambium eforce200','nano airfiber 5xhd','nano power beam-m5 620','nano power beam-400','nano rocket ac-lite'];
+const BD_KEEP_DATE='2026-12-02';   // 2 December er entry default-e protected
+const BD_TABS={'tab-all':'all','tab-radio':'radio','tab-done':'done','tab-deleted-view':'deleted-view'};
+const BD_TITLES={'unassigned':'Unassigned Equipment','all':'All Equipment','radio':'Radio Device','done':'Done List','deleted-view':'Deleted Items'};
+let _bd={scope:'',rows:[],sel:new Set(),vis:[]};
+function bdIsAdmin(){return _currentUser==='admin';}
+function bdIsRadio(it){return !!(it&&it.name&&BD_RADIO.some(r=>String(it.name).toLowerCase().includes(r)));}
+function bdDay(iso){
+  if(!iso)return '';const d=new Date(iso);if(isNaN(d))return '';
+  const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());
+}
+function bdMonthLabel(k){
+  if(!k)return 'No date';const [y,m]=k.split('-');
+  return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m-1]+' '+y;
+}
+function bdCollect(scope){
+  const rows=[];
+  const push=(list,label,arr)=>(arr||[]).forEach(it=>rows.push({list,label,it,day:bdDay(list==='unassigned'?(unAddedISO(it)||it._deletedAt):(it.date||it._deletedAt))}));
+  if(scope==='all'){ENGS.forEach(en=>push(en,cap(en),D[en]));push('unassigned','Unassigned',D.unassigned);push('done','Done',D.done);}
+  else if(scope==='radio'){ENGS.forEach(en=>push(en,cap(en),(D[en]||[]).filter(bdIsRadio)));push('unassigned','Unassigned',(D.unassigned||[]).filter(bdIsRadio));}
+  else if(scope==='done'){push('done','Done',D.done);}
+  else if(scope==='unassigned'){push('unassigned','Unassigned',D.unassigned);}
+  else if(scope==='deleted-view'){push('deleted','Deleted',D.deleted);}
+  return rows;
+}
+function bdLocked(r){
+  if(r.it.id==null)return true;
+  const keepDate=document.getElementById('bdKeepDate').value;
+  if(keepDate && r.day===keepDate)return true;
+  if(_bd.scope==='all' && document.getElementById('bdKeepRadio').checked && bdIsRadio(r.it))return true;
+  return false;
+}
+function openBadgeDel(scope){
+  if(!bdIsAdmin()){authError();return;}
+  _bd={scope,rows:bdCollect(scope),sel:new Set(),vis:[]};
+  document.getElementById('bdTitle').textContent='Delete — '+BD_TITLES[scope];
+  document.getElementById('bdSub').textContent=scope==='deleted-view'
+    ?'Deleted Items theke shoshomoy permanent delete hoy. Month filter diye bachai korun, tarpor Delete korun.'
+    :'Month bachai korun (jemon July), tarpor "Delete All Shown" ba individual tick diye "Delete Selected". Sobuj/🔒 row gulo protected — delete hobe na.';
+  const months={};_bd.rows.forEach(r=>{const k=r.day?r.day.slice(0,7):'';months[k]=(months[k]||0)+1;});
+  const keys=Object.keys(months).sort();
+  document.getElementById('bdMonth').innerHTML='<option value="*">All months ('+_bd.rows.length+')</option>'+keys.map(k=>'<option value="'+k+'">'+bdMonthLabel(k)+' ('+months[k]+')</option>').join('');
+  document.getElementById('bdSearch').value='';
+  document.getElementById('bdKeepDate').value=BD_KEEP_DATE;
+  document.getElementById('bdKeepRadio').checked=true;
+  document.getElementById('bdPerm').checked=false;
+  document.getElementById('bdKeepRadioWrap').style.display=scope==='all'?'':'none';
+  document.getElementById('bdPermWrap').style.display=scope==='deleted-view'?'none':'';
+  document.getElementById('bdModal').classList.add('open');
+  bdRender();
+}
+function closeBadgeDel(){document.getElementById('bdModal').classList.remove('open');_bd.sel=new Set();}
+function bdRender(){
+  const mo=document.getElementById('bdMonth').value;
+  const q=document.getElementById('bdSearch').value.trim().toLowerCase();
+  _bd.vis=[];
+  _bd.rows.forEach((r,i)=>{
+    if(mo!=='*' && (r.day?r.day.slice(0,7):'')!==mo)return;
+    if(q){const t=[r.it.name,r.it.serial,r.it.client,r.it.ticket,r.it.tech,r.label].join(' ').toLowerCase();if(!t.includes(q))return;}
+    _bd.vis.push(i);
+  });
+  // drop selections that are hidden or locked
+  const ok=new Set(_bd.vis.filter(i=>!bdLocked(_bd.rows[i])));
+  _bd.sel=new Set([..._bd.sel].filter(i=>ok.has(i)));
+  const list=document.getElementById('bdList');
+  if(!_bd.vis.length){list.innerHTML='<div style="padding:30px;text-align:center;color:var(--muted);font-weight:700;">Kono data nei.</div>';}
+  else{
+    list.innerHTML='<table><thead><tr><th style="width:30px"><input type="checkbox" onchange="bdSelAll(this.checked)" '+(ok.size&&_bd.sel.size===ok.size?'checked':'')+'></th><th>#</th><th>Item</th><th>Serial / MAC</th><th>In</th><th>Client</th><th>Date</th></tr></thead><tbody>'+
+    _bd.vis.map((i,n)=>{const r=_bd.rows[i],lk=!ok.has(i);
+      return '<tr class="'+(lk?'bd-locked':'')+'"><td>'+(lk?'🔒':'<input type="checkbox" '+(_bd.sel.has(i)?'checked':'')+' onchange="bdToggle('+i+',this.checked)">')+'</td><td>'+(n+1)+'</td><td>'+e(r.it.name)+'</td><td>'+e(r.it.serial)+'</td><td>'+e(r.label)+'</td><td>'+e(r.it.client||'')+'</td><td>'+(r.day||'—')+'</td></tr>';}).join('')+'</tbody></table>';
+  }
+  const allN=ok.size;
+  document.getElementById('bdInfo').textContent=_bd.vis.length+' shown · '+_bd.sel.size+' selected · '+(_bd.vis.length-allN)+' protected';
+  document.getElementById('bdBtnSel').disabled=!_bd.sel.size;
+  document.getElementById('bdBtnSel').textContent='Delete Selected ('+_bd.sel.size+')';
+  document.getElementById('bdBtnAll').disabled=!allN;
+  document.getElementById('bdBtnAll').textContent='Delete All Shown ('+allN+')';
+}
+function bdToggle(i,on){if(on)_bd.sel.add(i);else _bd.sel.delete(i);bdRender();}
+function bdSelAll(on){_bd.sel=new Set();if(on)_bd.vis.forEach(i=>{if(!bdLocked(_bd.rows[i]))_bd.sel.add(i);});bdRender();}
+function bdRun(mode){
+  if(!bdIsAdmin()){authError();return;}
+  const idxs=mode==='all'?_bd.vis.filter(i=>!bdLocked(_bd.rows[i])):[..._bd.sel].filter(i=>!bdLocked(_bd.rows[i]));
+  if(!idxs.length)return;
+  const perm=_bd.scope==='deleted-view'||document.getElementById('bdPerm').checked;
+  const msg='Delete '+idxs.length+' item(s) from "'+BD_TITLES[_bd.scope]+'"?\n\n'+(perm?'⚠ PERMANENT — restore kora jabe na.':'Deleted Items-e move hobe (restore kora jabe).');
+  if(!confirm(msg))return;
+  const byList={},labels={};
+  idxs.forEach(i=>{const r=_bd.rows[i];(byList[r.list]=byList[r.list]||new Set()).add(r.it.id);labels[r.list]=r.label;});
+  let n=0;
+  Object.keys(byList).forEach(list=>{
+    const arr=list==='deleted'?D.deleted:D[list];if(!arr)return;
+    const ids=byList[list],keep=[];
+    arr.forEach(it=>{
+      if(it.id!=null && ids.has(it.id)){
+        n++;
+        if(!perm && list!=='deleted'){
+          sendToDeleted({...it,status:list==='done'?'Done':list==='unassigned'?'Unassigned':it.status,_deleteReason:'Admin bulk delete'},labels[list]);
+          logSerial(it.serial,'Deleted','Deleted from '+labels[list]+' by admin (bulk)');
+        }
+      }else keep.push(it);
+    });
+    if(list==='deleted')D.deleted=keep;else D[list]=keep;
+  });
+  save();renderAll();
+  const dt=document.getElementById('tab-deleted-view');
+  if(dt && dt.classList.contains('active'))renderDeletedViewPage();
+  closeBadgeDel();
+  toast('🗑 '+n+' item deleted'+(perm?' permanently':' — Deleted Items-e move hoyeche'));
+}
+function bdAdminOnlyUI(){
+  const adm=bdIsAdmin();
+  const RXO=/delDev\(|delDone\(|delPool\(|deleteLanHistEntry|deleteLanOthersHistEntry|permDeleteItem|deleteSelectedItem|deleteCustomItem|deleteEngineerUser|clearAllDeleted|openDelReason|Clear all deleted/;
+  document.querySelectorAll('[onclick]').forEach(el=>{
+    const oc=el.getAttribute('onclick')||'';
+    if(!RXO.test(oc))return;
+    if(!adm){el.style.setProperty('display','none','important');el.dataset.admHide='1';}
+    else if(el.dataset.admHide){el.style.removeProperty('display');delete el.dataset.admHide;}
+  });
+  const sec=document.getElementById('deleteItemSection');
+  if(sec){const lab=sec.previousElementSibling;[sec,lab].forEach(x=>{if(x)x.style.display=adm?'':'none';});}
+}
+const BD_PAGES={'page-all':'all','page-radio':'radio','page-done':'done'};
+function bdRefreshIcons(){
+  const adm=bdIsAdmin();
+  const _ub=document.getElementById('unBulkDelBtn');if(_ub)_ub.style.display=adm?'inline-flex':'none';
+  // remove any old sidebar icons
+  document.querySelectorAll('.sidebar .tab .bdel').forEach(x=>x.remove());
+  document.querySelectorAll('#page-deleted-view .bd-pagebtn').forEach(x=>x.remove());
+  Object.keys(BD_PAGES).forEach(pid=>{
+    const pg=document.getElementById(pid);if(!pg)return;
+    let btn=pg.querySelector(':scope > .bd-pagebtn, .sh .bd-pagebtn');
+    if(!adm){if(btn)btn.remove();return;}
+    if(btn)return;
+    let sh=pg.querySelector('.sh');
+    btn=document.createElement('button');btn.type='button';btn.className='bd-pagebtn';
+    btn.title='Delete data (Admin only)';
+    btn.innerHTML='<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg> Delete';
+    btn.onclick=ev=>{ev.stopPropagation();openBadgeDel(BD_PAGES[pid]);};
+    if(sh){
+      // keep it right-aligned next to existing controls
+      const right=[...sh.children].find(c=>c.style&&c.style.marginLeft==='auto');
+      if(right)right.appendChild(btn);else{btn.style.marginLeft='auto';sh.appendChild(btn);}
+    }else{
+      const wrap=document.createElement('div');wrap.className='sh';wrap.style.justifyContent='flex-end';
+      wrap.appendChild(btn);pg.insertBefore(wrap,pg.firstChild);
+    }
+  });
+}
+setInterval(()=>{try{bdRefreshIcons();bdAdminOnlyUI();}catch(_){}},400);
+
+
+
 function openDelReason(type, eng, id){
+  if(_currentUser!=='admin'){authError();return;}
   _delPending = {type, eng, id};
   _delSelectedReason = '';
   document.querySelectorAll('.del-reason-opt').forEach(o=>o.classList.remove('selected'));
@@ -17699,6 +18881,7 @@ function selectDelReason(el, val){
   else{customBox.classList.remove('show');}
 }
 function confirmDelReason(){
+  if(_currentUser!=='admin'){closeDelReason();authError();return;}
   if(!_delPending){closeDelReason();return;}
   let reason = _delSelectedReason;
   if(reason==='__custom__'){
@@ -17860,14 +19043,18 @@ function confirmShiftDest(newEng){
   toast(`🔀 "${item.serial}" shifted to ${cap(newEng)}`);
 }
 
+let _delQ='';
 function renderDeletedViewPage(){
   const page = document.getElementById('page-deleted-view');
   if(!page) return;
-  const del = D.deleted || [];
+  const _delAll = D.deleted || [];
+  const _dq = (_delQ||'').trim().toLowerCase();
+  const del = _dq ? _delAll.filter(i=>[i.name,i.serial,i._deletedFrom,i._deletedBy,i._deleteReason].join(' ').toLowerCase().includes(_dq)) : _delAll;
   const canManage = _currentUser === 'admin';
   let html = `<div class="sh">
     <div class="st">🗑 Deleted <span>Items</span></div>
-    <div style="font-size:12px;color:var(--muted);font-family:'Plus Jakarta Sans',sans-serif;margin-left:auto;display:flex;align-items:center;gap:6px;">`;
+    <div style="font-size:12px;color:var(--muted);font-family:'Plus Jakarta Sans',sans-serif;margin-left:auto;display:flex;align-items:center;gap:6px;">
+    <div class="sw"><input id="delSearch" type="text" class="pg-search" placeholder="🔍 Search serial / item..." value="${e(_delQ)}" oninput="_delQ=this.value;const _p=this.selectionStart;renderDeletedViewPage();const _n=document.getElementById('delSearch');if(_n){_n.focus();try{_n.setSelectionRange(_p,_p);}catch(_e){}}"></div>`;
   if(canManage){
     html += `<button onclick="if(confirm('Clear all deleted items?')){D.deleted=[];save();renderAll();renderDeletedViewPage();toast('🗑 All cleared');}" style="padding:6px 14px;background:linear-gradient(135deg,#b91c1c,#ef4444);color:#fff;border:none;border-radius:8px;font-family:'outfit',sans-serif;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 2px 10px rgba(185,28,28,.25);transition:all .18s;" onmouseover="this.style.transform='translateY(-1px)'" onmouseout="this.style.transform=''">🗑 Clear All</button>`;
   } else {
@@ -17875,7 +19062,7 @@ function renderDeletedViewPage(){
   }
   html += `</div></div>`;
   if(!del.length){
-    html += `<div class="tbl-wrap"><div class="empty"><div class="ico">🗑</div><div>No deleted items.</div></div></div>`;
+    html += `<div class="tbl-wrap"><div class="empty"><div class="ico">🗑</div><div>${_dq?'No matching deleted items.':'No deleted items.'}</div></div></div>`;
   } else {
     html += `<div class="tbl-wrap"><table><thead><tr>
       <th>#</th><th>Item Name</th><th>Serial / MAC</th><th>Was In</th><th>Status</th>
@@ -18074,7 +19261,7 @@ async function syncToSheetsInline(){
   let remoteData=null,remoteVer=0;
   try{const chk=await fetch(url+'?action=getData',{method:'GET',cache:'no-store'});const txt=await chk.text();const rem=JSON.parse(txt);if(rem&&!rem.error){remoteData=rem;remoteVer=rem._version||0;}}catch(e){}
   const localItems=countItems(D);const remoteItems=remoteData?countItems(remoteData):0;
-  if(remoteItems>0&&remoteVer>=(D._version||0)&&!_fbGood()){
+  if(remoteItems>0&&remoteVer>=(D._version||0)&&!_fbGood()&&!window._firebaseReady){
     const _pv=D._version||0;D=remoteData;_lastVersion=remoteVer;localStorage.setItem('inv7',JSON.stringify(D));if(remoteVer>_pv){try{fbPushInventory().catch(()=>{});}catch(e){}}renderAll();
     statusEl.innerHTML='<span style="color:var(--green)">✅ Connected! Shared data loaded.</span>';
     toast('✅ Connected — shared data loaded!');setSyncIndicator('ok');setTimeout(()=>setSyncIndicator('idle'),4000);startPolling();return;
@@ -18121,6 +19308,65 @@ if(_savedUrl){
 
 // ── AUTO PAGE REFRESH (every 10 minutes) ───────────────────────────────
 setInterval(()=>{ location.reload(); }, 10*60*1000);
+<__S_CLOSE__>
+<__S_OPEN__>
+/* ===== RECOVERY: restores ONLY entries made on/after 2 Dec 2026 (Dhaka) that are missing now. Additive, never deletes,
+   never re-adds anything older (July etc.), takes a safety snapshot first. Runs once per browser. ===== */
+(function(){
+const W=Date.parse('2026-12-02T00:00:00+06:00'), FLAG='inv_recov_dec2_v1';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const lists=()=>['unassigned','done'].concat(ENGS);
+function serialsOf(inv){const s=new Set();if(!inv)return s;['unassigned','done','deleted'].concat(ENGS).forEach(k=>(Array.isArray(inv[k])?inv[k]:[]).forEach(it=>{if(it&&it.serial)s.add(it.serial);}));return s;}
+function entered(inv){const o=[],L=(inv&&inv.serialLog)||{};for(const sn in L){if(Array.isArray(L[sn])&&L[sn].some(h=>h&&h.action==='Entry'&&Date.parse(h.date)>=W))o.push(sn);}return o;}
+function find(inv,sn){for(const k of lists()){const it=(Array.isArray(inv[k])?inv[k]:[]).find(x=>x&&x.serial===sn);if(it)return {k,it};}return null;}
+async function sources(){
+  const c=[];
+  try{const o=JSON.parse(localStorage.getItem('inv7_stale_copy')||'null');if(o)['inv7','base'].forEach(f=>{try{const v=JSON.parse(o[f]||'null');if(v)c.push({label:'this device ('+f+')',inv:v});}catch(x){}});}catch(x){}
+  try{
+    const db=window._firebaseDB,ref=window._firebaseRef,get=window._firebaseGet;
+    const j=await (await fetch(db.app.options.databaseURL+'/inventory_backups.json?shallow=true')).json();
+    const keys=Object.keys(j||{}).filter(k=>/^\d{4}-\d{2}-\d{2}$/.test(k)?k>='2026-12-01':(/^before-restore-(\d+)$/.test(k)&&+k.split('-')[2]>=W-864e5));
+    for(const k of keys){try{const v=(await get(ref(db,'inventory_backups/'+k))).val();if(v&&v.data)c.push({label:'Firebase backup '+k,inv:v.data});}catch(x){}}
+  }catch(x){}
+  try{const u=getUrl();if(u){const j=await (await fetch(u+'?action=getData',{cache:'no-store'})).json();if(j&&!j.error)c.push({label:'Google Sheets copy',inv:j});}}catch(x){}
+  return c;
+}
+function panel(plan,c){
+  const old=document.getElementById('recovPanel');if(old)old.remove();
+  const d=document.createElement('div');d.id='recovPanel';
+  d.style.cssText='position:fixed;right:14px;bottom:14px;z-index:99999;max-width:340px;max-height:60vh;overflow:auto;background:#fff;border:2px solid '+(plan.length?'#16a34a':'#94a3b8')+';border-radius:12px;padding:12px 14px;box-shadow:0 8px 28px rgba(0,0,0,.3);font:600 12px Segoe UI,Arial,sans-serif;color:#0f172a';
+  d.innerHTML='<div style="font-weight:800;font-size:13px;margin-bottom:6px">'+(plan.length?'✅ '+plan.length+' entry (2 Dec+) ferot ana hoyeche':'ℹ️ Restore korar moto missing entry paoa jay nai')+'</div>'
+   +(plan.length?'<div style="font-family:monospace;font-size:11px">'+plan.map(p=>e(p.sn)+' — '+e(p.f.it.name||'')).join('<br>')+'</div>':'')
+   +'<div style="margin-top:6px;color:#475569;font-weight:500">Checked: '+(c.length?c.map(x=>e(x.label)).join(', '):'kono backup source paoa jay nai')+'</div>'
+   +'<div style="margin-top:8px;display:flex;gap:6px"><button style="padding:5px 10px;border:0;border-radius:7px;background:#1a4fa0;color:#fff;cursor:pointer" onclick="runDec2Recovery()">Scan again</button><button style="padding:5px 10px;border:0;border-radius:7px;background:#e2e8f0;cursor:pointer" onclick="this.closest(\'#recovPanel\').remove()">Close</button></div>';
+  document.body.appendChild(d);
+}
+async function run(manual){
+  try{
+    for(let i=0;i<240&&!(window._firebaseGet&&window._fbOkState===true&&(window._fbLastCount||0)>0&&typeof D==='object'&&D);i++)await sleep(500);
+    if(!(window._firebaseGet&&(window._fbLastCount||0)>0))return;
+    if(!manual&&localStorage.getItem(FLAG))return;
+    const c=await sources();c.sort((a,b)=>(b.inv._version||0)-(a.inv._version||0));
+    const have=serialsOf(D),plan=[];
+    c.forEach(src=>entered(src.inv).forEach(sn=>{if(have.has(sn))return;const f=find(src.inv,sn);if(!f)return;have.add(sn);plan.push({sn,f,src});}));
+    if(plan.length){
+      await fbWrite('inventory_backups/before-recovery-'+Date.now(),{at:Date.now(),data:_fbClean(D)});
+      const ids=new Set();lists().forEach(k=>(D[k]||[]).forEach(x=>x&&ids.add(x.id)));
+      if(!D.serialLog)D.serialLog={};
+      plan.forEach(p=>{
+        const dest=lists().includes(p.f.k)?p.f.k:'unassigned';if(!Array.isArray(D[dest]))D[dest]=[];
+        const it=JSON.parse(JSON.stringify(p.f.it));if(ids.has(it.id))it.id=gid();ids.add(it.id);D[dest].unshift(it);
+        const cur=D.serialLog[p.sn]||(D.serialLog[p.sn]=[]),seen=new Set(cur.map(h=>h.date+'|'+h.action));
+        (p.src.inv.serialLog[p.sn]||[]).forEach(h=>{if(h&&Date.parse(h.date)>=W&&!seen.has(h.date+'|'+h.action)){cur.push(h);seen.add(h.date+'|'+h.action);}});
+      });
+      save();try{renderAll();}catch(x){}
+    }
+    localStorage.setItem(FLAG,String(Date.now()));panel(plan,c);
+  }catch(err){console.error('Recovery failed',err);}
+}
+window.runDec2Recovery=()=>run(true);
+run(false);
+})();
 <__S_CLOSE__>
 
 <!-- LOGIN OVERLAY -->
@@ -18896,6 +20142,7 @@ function confirmLanOthersProv(){
 
 function deleteLanHistEntry(type, origIdx){
   if(_currentUser!=='admin'){authError();return;}
+  if(_currentUser!=='admin'){authError();return;}
   const lan = initLAN(getLAN());
   const h = lan[type].history[origIdx];
   if(!h) return;
@@ -18919,6 +20166,7 @@ function deleteLanHistEntry(type, origIdx){
 }
 
 function deleteLanOthersHistEntry(item, origIdx){
+  if(_currentUser!=='admin'){authError();return;}
   if(_currentUser!=='admin'){authError();return;}
   const lan = initLAN(getLAN());
   const d = lan.others[item];
@@ -19593,6 +20841,28 @@ function pdfFull(){
 </div>
 
 <!-- DELETE REASON MODAL -->
+<!-- ADMIN BADGE DELETE MODAL -->
+<div id="bdModal" onclick="if(event.target===this)closeBadgeDel()">
+  <div class="bd-box">
+    <div class="bd-title">🗑 <span id="bdTitle">Delete Data</span></div>
+    <div class="bd-sub" id="bdSub"></div>
+    <div class="bd-ctrl">
+      <label>📅 Month <select id="bdMonth" onchange="bdRender()"></select></label>
+      <label>🔍 <input type="text" id="bdSearch" placeholder="Serial / item / client..." oninput="bdRender()"></label>
+      <label>🔒 Keep date <input type="date" id="bdKeepDate" onchange="bdRender()"></label>
+      <label id="bdKeepRadioWrap"><input type="checkbox" id="bdKeepRadio" checked onchange="bdRender()"> Radio device rakho</label>
+      <label id="bdPermWrap"><input type="checkbox" id="bdPerm"> Permanent delete (restore hobe na)</label>
+    </div>
+    <div class="bd-list" id="bdList"></div>
+    <div class="bd-foot">
+      <span class="bd-info" id="bdInfo"></span>
+      <button class="bd-btn cancel" onclick="closeBadgeDel()">Cancel</button>
+      <button class="bd-btn sel" id="bdBtnSel" onclick="bdRun('sel')">Delete Selected</button>
+      <button class="bd-btn all" id="bdBtnAll" onclick="bdRun('all')">Delete All Shown</button>
+    </div>
+  </div>
+</div>
+
 <div id="delReasonModal">
   <div class="del-reason-box">
     <div class="del-reason-title">🗑 Delete Item</div>
@@ -20373,6 +21643,87 @@ input::placeholder{text-align:center}
 #syncDot{border:none !important;}
 #syncDot .live-dot{display:none !important;}
 .fb-status,.fb-status.connected,.fb-status.disconnected{border:none !important;}
+</style>
+<style id="da-modal-final">
+/* ===== Ticket + Device Assign: normal width, compact boxes, bright glass buttons, NO hover up/down ===== */
+#da-overlay{padding:10px !important}
+#da-box{width:100% !important;max-width:960px !important;max-height:94vh !important;border-radius:14px !important}
+#da-box{height:88vh !important;max-height:94vh !important;max-width:1040px !important}
+#da-box .da-body{flex:1 1 auto !important;min-height:0 !important;overflow:auto !important}
+#da-box .da-grid{grid-template-columns:repeat(12,minmax(0,1fr)) !important}
+#da-box .da-grid>.da-f:nth-child(1){grid-column:1/-1 !important}
+#da-box .da-grid>.da-f:nth-child(2){grid-column:span 3 !important}
+#da-box .da-grid>.da-f:nth-child(3){grid-column:span 4 !important}
+#da-box .da-grid>.da-f:nth-child(4){grid-column:span 2 !important}
+#da-box .da-grid>.da-f:nth-child(5){grid-column:span 3 !important}
+#da-box .da-grid>.da-f:nth-child(6){grid-column:span 4 !important}
+#da-box .da-grid>.da-f:nth-child(7){grid-column:span 4 !important}
+#da-box .da-grid>.da-f:nth-child(8){grid-column:span 4 !important}
+#da-box .da-head{padding:5px 14px !important}
+#da-box .da-head h3{font-size:.84rem !important}
+#da-box .da-body{padding:6px 14px 8px !important}
+#da-box .da-grid{gap:3px 8px !important}
+#da-box .da-f label{font-size:.54rem !important;margin-bottom:0 !important;letter-spacing:.3px !important;line-height:1.25 !important}
+#da-box .da-f input,#da-box .da-f select{height:24px !important;min-height:24px !important;font-size:.7rem !important;padding:1px 8px !important;border-radius:7px !important;border-width:1px !important}
+#da-box .da-f textarea{height:24px !important;min-height:24px !important;font-size:.7rem !important;padding:3px 8px !important;border-radius:7px !important;border-width:1px !important;resize:none !important}
+#da-box .da-f input:focus,#da-box .da-f select:focus,#da-box .da-f textarea:focus{transform:none !important}
+#da-box .da-foot{padding:5px 14px !important;gap:8px !important}
+#da-box .da-status{font-size:.64rem !important}
+#da-box .da-search{height:24px !important}
+#da-box .da-row{padding:3px 8px !important;font-size:.7rem !important}
+#da-box #da-devs{grid-template-columns:repeat(auto-fit,minmax(300px,1fr)) !important;gap:6px !important}
+#da-box .da-list{max-height:clamp(200px,calc(94vh - 260px),620px) !important}
+
+/* --- modal buttons: sizing only; colours stay original (glass comes from the glass script) --- */
+#da-overlay #da-box .tech-btn{height:24px !important;min-height:24px !important;font-size:.7rem !important;padding:0 6px !important;border-radius:7px !important}
+#da-overlay #da-box .da-btn{height:28px !important;min-height:28px !important;font-size:.72rem !important;padding:0 14px !important;border-radius:8px !important}
+#da-overlay #da-box .da-x{width:22px !important;height:22px !important;min-height:22px !important;padding:0 !important;border-radius:7px !important}
+#da-overlay #da-box .eng-grp button{height:22px !important;padding:0 9px !important;font-size:.66rem !important}
+/* Paste ticket box: 3x taller, nicer shape */
+#da-box #da-paste{height:72px !important;min-height:72px !important;padding:9px 14px !important;font-size:.78rem !important;line-height:1.4 !important;border-radius:12px !important;border:1.5px solid #90caf9 !important;background:linear-gradient(180deg,#ffffff 0%,#f3f9ff 100%) !important;box-shadow:inset 0 2px 5px rgba(33,150,243,.10),0 2px 8px rgba(33,150,243,.10) !important;resize:none !important;text-align:left !important}
+#da-box #da-paste::placeholder{color:#7b93b8;font-weight:600;text-align:left}
+#da-box #da-paste:focus{border-color:#2196f3 !important;box-shadow:0 0 0 3px rgba(33,150,243,.18),inset 0 2px 5px rgba(33,150,243,.10) !important}
+#da-box .da-hint{font-size:.66rem;font-weight:700;color:#64748b;margin:2px 0 4px}
+#da-box #da-devs{grid-template-columns:repeat(auto-fit,minmax(340px,1fr)) !important}
+@media (max-width:760px){#da-box{width:100vw !important}}
+</style>
+<style id="no-blink">
+html body .glass-all.glass-all,html body .glass-del.glass-del{-webkit-backdrop-filter:none !important;backdrop-filter:none !important;}
+html body .glass-all.glass-all:hover:not(:disabled),html body .glass-del.glass-del:hover:not(:disabled){filter:none !important;}
+/* ===== No blinking / pulsing on buttons, icons, badges, status labels ===== */
+button,button *,.ab,[role="button"],a[class*="btn"],input[type="button"],input[type="submit"],
+.badge,.tbl-badge,.nav-count-badge,.tab-rt-count,.dash-chart-badge,.subtab-badge,
+.rt-running-live,.rt-status-btn,.status,.status-working,.tag-e,
+.fb-dot,.live-dot,.sync-indicator,.glass-all,.glass-del,
+i.ti:not([class*="loader"]),svg:not([class*="spin"]){
+  animation:none !important;
+}
+.nav-count-badge::before,.nav-count-badge::after,.tab-rt-count::before,.tab-rt-count::after,
+button::before,button::after,.ab::before,.ab::after{animation:none !important;}
+#syncDot .live-dot,#syncDot.shimmer-sync .live-dot{animation:none !important;}
+/* keep loading spinners spinning (they are not blinking) */
+.ti-loader-2,[class*="spin"]{animation:spin 1s linear infinite !important;}
+</style>
+<style id="no-btn-transition">
+/* Buttons: no transitions, no hover/press lift, no auto pulse */
+button,button *,[role="button"],input[type="button"],input[type="submit"],
+.dash-tab-btn,.btn-submit,.btn-go,.btn-today,.btn-del-sel,.btn-modal-ok,.btn-modal-cancel,.btn-row-del,.btn-row-edit,
+.rt-status-btn,.tech-btn,.da-btn,.da-x,.eng-grp button,.glass-all,.glass-del,.ab,.fb-assign-btn,.login-btn,.toggle-single,.cdd-btn,
+.entry-submit-btn,.btn-clear,.clear-all-fab,.bk-btn,.lan-btn-in,.lan-btn-out,.bd-pagebtn,.cpm-save,.chpw-save,.btn-delete-mode,
+.nav-count-badge,.tab-rt-count,.badge,.tbl-badge,.dash-chart-badge{transition:none !important}
+.dash-tab-btn:hover,.btn-submit:hover,.btn-submit:active,.btn-go:hover,.rt-status-btn:hover,.rt-status-btn:active,.tech-btn:hover,.tech-btn:active,
+.da-btn:hover,.da-btn:active,.fb-assign-btn:hover,.fb-assign-btn:active,.login-btn:hover,.toggle-single:hover,.entry-submit-btn:hover,
+.btn-clear:hover,.clear-all-fab:hover,.bk-btn:hover,.lan-btn-in:hover,.lan-btn-out:hover,.bd-pagebtn:hover,.cpm-save:hover,.chpw-save:hover,
+.btn-delete-mode:hover,.ab:hover,.login-changepw-save:hover,.del-reason-confirm:hover{transform:none !important}
+.nav-count-badge,.tab-rt-count{animation:none !important}
+/* Delete icons everywhere: red glass chip + white trash (same look as the bottom reference) */
+html body .btn-row-del.btn-row-del.btn-row-del,#rt-tbody td .btn-row-del.btn-row-del.btn-row-del,#rt-done-tbody td .btn-row-del.btn-row-del.btn-row-del{display:inline-flex !important;align-items:center !important;justify-content:center !important;width:24px !important;height:24px !important;min-width:24px !important;padding:0 !important;margin-left:6px !important;border-radius:7px !important;font-size:0 !important;line-height:0 !important;vertical-align:middle !important;opacity:1 !important;color:#fff !important;background:linear-gradient(180deg,rgba(255,255,255,.45) 0%,rgba(255,255,255,.08) 48%,rgba(255,255,255,0) 52%),linear-gradient(180deg,#ff6b6b 0%,#e11d2e 100%) !important;border:1px solid rgba(255,255,255,.7) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 2px 6px rgba(225,29,46,.42) !important;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);cursor:pointer}
+html body .btn-row-del.btn-row-del.btn-row-del i,html body .btn-row-del.btn-row-del.btn-row-del svg{display:none !important}
+html body .btn-row-del.btn-row-del.btn-row-del::before{content:'';display:block;width:13px;height:13px;background:url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='white'%20stroke-width='2.3'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpolyline%20points='3%206%205%206%2021%206'/%3E%3Cpath%20d='M19%206l-1%2014a2%202%200%200%201-2%202H8a2%202%200%200%201-2-2L5%206'/%3E%3Cpath%20d='M10%2011v6'/%3E%3Cpath%20d='M14%2011v6'/%3E%3Cpath%20d='M9%206V4a1%201%200%200%201%201-1h4a1%201%200%200%201%201%201v2'/%3E%3C/svg%3E") center/contain no-repeat}
+html body .btn-row-del.btn-row-del.btn-row-del:hover,html body .btn-row-del.btn-row-del.btn-row-del:active{filter:brightness(1.1) saturate(1.1);background:linear-gradient(180deg,rgba(255,255,255,.45) 0%,rgba(255,255,255,.08) 48%,rgba(255,255,255,0) 52%),linear-gradient(180deg,#ff6b6b 0%,#e11d2e 100%) !important;transform:none !important}
+/* Ticket id under the device: a little bigger and bold */
+.rt-dev-tk{text-align:center;margin-top:3px;font-size:.74rem;font-weight:900;letter-spacing:.3px;color:#1a3a8f;line-height:1.2}
+.da-tag{font-size:.72rem !important;font-weight:900 !important}
 </style>
 <script>
 /* Frozen table header: auto-align to the very top of the scroll area (no gap, no rows showing above it) */
