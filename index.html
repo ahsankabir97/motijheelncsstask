@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Link3 Daily Work Dashboard</title>
 <script>
 // Runs immediately, before the rest of the page parses/paints: if a session is saved,
@@ -7905,6 +7905,15 @@ function loadOverlayFrame(key){
       const bytes=Uint8Array.from(bin,ch=>ch.charCodeAt(0));
       html=new TextDecoder('utf-8').decode(bytes);
     }
+    // Mobile Fit: give every embedded app the same phone-friendly table/overlap fixes
+    try{
+      const mfc=document.getElementById('mobile-fit-css'), mfj=document.getElementById('mobile-fit-js');
+      if(mfc && mfj){
+        const inj="<script>document.documentElement.setAttribute('data-mfapp','"+key+"')<\/script>"+mfc.outerHTML+mfj.outerHTML;
+        const bi=html.toLowerCase().lastIndexOf('</body>');
+        html = bi>-1 ? html.slice(0,bi)+inj+html.slice(bi) : html+inj;
+      }
+    }catch(e){}
     fr.addEventListener('load',()=>fr.classList.add('ready'),{once:true});
     fr.srcdoc = html;
     c.loaded = true;
@@ -22209,5 +22218,315 @@ html body #da-overlay #da-box .da-row.used input{cursor:not-allowed;}
 html body #da-overlay #da-box #da-devs .da-sec.da-sec-locked{background:linear-gradient(90deg,#e2e8f0 0%,#f1f5f9 100%) !important;color:#475569 !important;border-left:4px solid #94a3b8 !important;}
 html body #da-overlay #da-box .da-row.used .da-tag{background:#e2e8f0 !important;color:#475569 !important;border-color:#cbd5e1 !important;}
 </style>
+<!-- ===== RESPONSIVE v2: mobile cards + desktop polish (append-only, no app logic touched) ===== -->
+<style id="resp-v2">
+/* ---------- all sizes ---------- */
+.main,.content,.page,.tbl-card{min-width:0}
+img,canvas,svg{max-width:100%}
+.tbl-wrap{-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:#93b4e6 transparent}
+.tbl-wrap::-webkit-scrollbar{height:8px;width:8px}
+.tbl-wrap::-webkit-scrollbar-thumb{background:#93b4e6;border-radius:8px}
+.stat-row{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px}
+
+/* ---------- desktop / laptop ---------- */
+@media (min-width:901px){
+  .content{padding-left:clamp(10px,1.6vw,28px);padding-right:clamp(10px,1.6vw,28px)}
+  .tbl-card{border-radius:16px;border:1px solid #d6e4f5;box-shadow:0 6px 22px rgba(26,58,143,.08)}
+  .tbl-top{padding:12px 20px}
+  .tbl-wrap td{padding:4px 8px}
+  .tbl-wrap th{padding:5px 8px}
+  .tbl-wrap tbody tr:nth-child(even) td{background-color:rgba(37,99,235,.035)}
+  .tbl-wrap tbody tr:hover td{background-color:rgba(37,99,235,.09)}
+  .stat-card{height:44px}
+}
+@media (min-width:901px) and (max-width:1250px){
+  .dash-tabs{gap:6px}
+  .stat-row{grid-template-columns:repeat(3,1fr)}
+}
+
+/* ---------- tablet + phone ---------- */
+@media (max-width:900px){
+  .content{padding:6px 10px max(16px,env(safe-area-inset-bottom));-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+  .top-bar{padding-top:env(safe-area-inset-top)}
+  .page.active:not(#page-leaveroster):not(#page-seguninv):not(#page-inventory):not(#page-techtask):not(#page-clientdetails){flex:1 0 auto}
+  input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px !important}
+  .dash-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:4px}
+  .dash-tabs::-webkit-scrollbar{display:none}
+  .dash-tab-btn,.dash-subtab{flex:0 0 auto;white-space:nowrap}
+  .stat-row{grid-template-columns:repeat(2,1fr);gap:6px}
+  .stat-card{height:auto;min-height:44px;padding:6px 8px}
+  .tbl-top{flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px}
+  .tbl-top>*{max-width:100%}
+  .tbl-top input,.tbl-top select{width:100%;min-width:0}
+  .modal-box{max-height:90vh;max-height:90dvh;overflow-y:auto;-webkit-overflow-scrolling:touch}
+  .modal-btns button,.btn-modal-ok,.btn-modal-cancel{min-height:42px}
+  #da-box{width:100vw !important;max-height:100dvh !important;border-radius:0 !important}
+  #da-box #da-devs{grid-template-columns:1fr !important}
+  #tr-detail-ov{padding:0}
+  #tr-detail-ov .trd-box{width:100vw;height:100dvh;max-height:100dvh;border-radius:0}
+  #tr-detail-ov .trd-top{flex-wrap:wrap}
+  #tr-detail-ov .trd-s{width:100%}
+}
+
+/* ---------- phone: tables become readable cards ---------- */
+@media (max-width:700px){
+  .tbl-card{border-radius:12px}
+  .tbl-wrap{overflow-x:auto}
+  table.mcard{min-width:0 !important;width:100%;display:block;border:0}
+  table.mcard thead{display:none}
+  table.mcard tbody{display:block}
+  table.mcard tr{display:block;margin:8px;padding:4px 12px;border:1px solid #d6e4f5;border-radius:12px;background:#fff !important;box-shadow:0 2px 8px rgba(26,58,143,.07)}
+  table.mcard td{display:flex;justify-content:space-between;align-items:center;gap:14px;width:auto;text-align:right !important;white-space:normal !important;word-break:break-word;border:0 !important;border-bottom:1px dashed #dbe6f7 !important;padding:8px 0 !important;font-size:.8rem !important;line-height:1.35 !important;background:transparent !important}
+  table.mcard td:last-child{border-bottom:0 !important}
+  table.mcard td::before{content:attr(data-label);flex:0 0 38%;max-width:42%;text-align:left;font-weight:800;font-size:.66rem;letter-spacing:.04em;text-transform:uppercase;color:#1e40af}
+  table.mcard td:not([data-label])::before,table.mcard td[data-label=""]::before{display:none}
+  table.mcard td[colspan]{display:block;text-align:center !important}
+  table.mcard td:empty{display:none}
+  table.mcard td>*{max-width:100%}
+}
+</style>
+<script id="resp-v2-js">
+/* adds data-label (from <th>) to every cell so the CSS above can show rows as cards on phones */
+(function(){
+  var mq=window.matchMedia('(max-width:700px)'),timer=0;
+  function clean(x){return (x||'').replace(/\s+/g,' ').trim();}
+  function prep(t){
+    var hr=t.tHead&&t.tHead.rows;
+    if(!hr||hr.length!==1||t.classList.contains('no-mcard')){t.classList.remove('mcard');return;}
+    var hc=hr[0].cells,n=hc.length,names=[],i;
+    if(n<2){t.classList.remove('mcard');return;}
+    for(i=0;i<n;i++){
+      if(hc[i].colSpan>1||hc[i].rowSpan>1){t.classList.remove('mcard');return;}
+      names.push(clean(hc[i].textContent));
+    }
+    t.classList.add('mcard');
+    var rows=t.tBodies.length?t.tBodies[0].rows:[],r,c,cells;
+    for(r=0;r<rows.length;r++){
+      cells=rows[r].cells;
+      if(cells.length!==n||(cells[0]&&cells[0].hasAttribute('data-label')))continue;
+      for(c=0;c<n;c++)cells[c].setAttribute('data-label',names[c]);
+    }
+  }
+  function run(){
+    timer=0;
+    if(!mq.matches)return;
+    var ts=document.querySelectorAll('.content table, #tr-detail-ov table'),i;
+    for(i=0;i<ts.length;i++){try{prep(ts[i]);}catch(e){}}
+  }
+  function soon(){if(!timer)timer=setTimeout(run,180);}
+  try{new MutationObserver(soon).observe(document.body,{childList:true,subtree:true});}catch(e){}
+  (mq.addEventListener?mq.addEventListener('change',soon):mq.addListener(soon));
+  window.addEventListener('load',soon);window.addEventListener('resize',soon);
+  soon();
+})();
+</script>
+
+<script>document.documentElement.setAttribute('data-mfapp','main')</script>
+<style id="mobile-fit-css">
+/* ===== Mobile Fit: every table readable on phones, nothing overlapping ===== */
+@media (max-width:760px){
+  img,video,canvas,svg{max-width:100%}
+  input,select,textarea{max-width:100%}
+
+  /* Wide list tables -> one card per row, label : value */
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2),table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody,table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tfoot{display:block !important;width:100% !important;min-width:0 !important;max-width:100% !important;table-layout:auto !important;border:0 !important;background:transparent !important;box-shadow:none !important}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>thead{display:none !important}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr,table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tfoot>tr,table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tr{display:block !important;position:relative !important;margin:0 0 10px !important;padding:6px 12px !important;border:1px solid #cfe0f5 !important;border-left:4px solid #2f6fd6 !important;border-radius:12px !important;background:#fff !important;box-shadow:0 2px 8px rgba(13,31,92,.08) !important;height:auto !important;transform:none !important;color:#0d1f5c}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr>td,table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr>th,table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tfoot>tr>td,table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tfoot>tr>th{display:block !important;position:relative !important;width:auto !important;min-width:0 !important;max-width:none !important;height:auto !important;min-height:28px;padding:6px 0 6px 40% !important;margin:0 !important;border:0 !important;border-bottom:1px dashed #e1eaf6 !important;background:transparent !important;text-align:right !important;white-space:normal !important;overflow:visible !important;text-overflow:clip !important;overflow-wrap:anywhere !important;word-break:normal !important;left:auto !important;box-shadow:none !important;font-size:12px !important;line-height:1.4 !important;vertical-align:top !important}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr>td:last-child,table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr>th:last-child{border-bottom:0 !important}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr>td::before,table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr>th::before,table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tfoot>tr>td::before,table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tfoot>tr>th::before{content:attr(data-label);position:absolute;left:0;top:7px;width:37%;text-align:left;font-weight:800;font-size:10.5px;line-height:1.25;letter-spacing:.3px;text-transform:uppercase;color:#1a3a8f;opacity:.85;white-space:normal;overflow-wrap:anywhere}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2) td[data-label=""],table.mf-cards:not(#mf0):not(#mf1):not(#mf2) th[data-label=""],table.mf-cards:not(#mf0):not(#mf1):not(#mf2) td:not([data-label]){padding-left:0 !important}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2) td[data-label=""]::before,table.mf-cards:not(#mf0):not(#mf1):not(#mf2) th[data-label=""]::before,table.mf-cards:not(#mf0):not(#mf1):not(#mf2) td:not([data-label])::before{display:none}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2) td *{max-width:100%;white-space:normal !important}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2) td>div{margin-left:auto}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2) td:empty::after{content:'—';opacity:.4}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2) td .ar,table.mf-cards:not(#mf0):not(#mf1):not(#mf2) td [class*=action],table.mf-cards:not(#mf0):not(#mf1):not(#mf2) td [class*=btn-group]{display:flex !important;flex-wrap:wrap !important;justify-content:flex-end !important;gap:6px !important}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2) col{width:auto !important}
+  /* first cell (usually the row number) as a small chip */
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr>td.mf-num{display:block !important;border:0 !important;padding:0 !important;min-height:0;position:absolute !important;top:6px;right:10px;left:auto !important;width:auto !important;font-size:10px !important;font-weight:800;color:#5b7fa6;background:transparent !important}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr>td.mf-num::before{display:none}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr>td.mf-num+td{padding-right:34px !important}
+  /* full-width message / group rows (colspan) */
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr.mf-full{border-left-width:1px !important;text-align:center}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr.mf-full>td{padding:10px 0 !important;text-align:center !important;border:0 !important}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr.mf-full>td::before{display:none}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr[style*="display: none"],table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr[style*="display:none"],table.mf-cards:not(#mf0):not(#mf1):not(#mf2)>tbody>tr[hidden]{display:none !important}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2) td[style*="display: none"],table.mf-cards:not(#mf0):not(#mf1):not(#mf2) td[style*="display:none"]{display:none !important}
+  table.mf-cards:not(#mf0):not(#mf1):not(#mf2) input[type=checkbox]{width:18px;height:18px}
+
+  /* Matrix tables (rosters, calendars) -> swipe sideways inside their own box */
+  table.mf-scroll{display:block !important;max-width:100% !important;min-width:0 !important;width:auto !important;overflow-x:auto !important;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+  .mf-scroll-box{max-width:100% !important;overflow-x:auto !important;-webkit-overflow-scrolling:touch}
+  .mf-unclip{overflow-x:auto !important}
+}
+
+/* ---------- Inventory + Segun Inventory (same layout) ---------- */
+@media (max-width:760px){
+  html[data-mfapp=inventory] .nav,html[data-mfapp=seguninv] .nav{grid-template-columns:auto minmax(0,1fr) auto !important;padding:0 8px !important;gap:6px !important}
+  html[data-mfapp=inventory] .text-logo,html[data-mfapp=seguninv] .text-logo{display:none !important}
+  html[data-mfapp=inventory] .link3-logo-wrap img,html[data-mfapp=seguninv] .link3-logo-wrap img{width:40px !important;height:40px !important}
+  html[data-mfapp=inventory] .nav-center,html[data-mfapp=seguninv] .nav-center{min-width:0 !important}
+  html[data-mfapp=inventory] .nav-title,html[data-mfapp=seguninv] .nav-title{font-size:19px !important;letter-spacing:.2px !important;white-space:normal !important;line-height:1.1 !important}
+  html[data-mfapp=inventory] .nav-subtitle,html[data-mfapp=seguninv] .nav-subtitle{font-size:9px !important;letter-spacing:1.4px !important}
+  html[data-mfapp=inventory] .nav-right,html[data-mfapp=seguninv] .nav-right{gap:4px !important;min-width:0 !important}
+  html[data-mfapp=inventory] #syncDot .live-label,html[data-mfapp=seguninv] #syncDot .live-label{display:none !important}
+  html[data-mfapp=inventory] #syncDot,html[data-mfapp=seguninv] #syncDot{padding:6px !important}
+  html[data-mfapp=inventory] #userBadge,html[data-mfapp=seguninv] #userBadge{padding:6px 7px !important;gap:3px !important}
+  html[data-mfapp=inventory] #userBadge>span:nth-child(2),html[data-mfapp=seguninv] #userBadge>span:nth-child(2){display:none !important}
+  html[data-mfapp=inventory] .back-row,html[data-mfapp=seguninv] .back-row{padding:4px 3px !important;display:flex !important;justify-content:center !important}
+  html[data-mfapp=inventory] .back-row .inv-back-btn,html[data-mfapp=seguninv] .back-row .inv-back-btn{font-size:0 !important;padding:7px 9px !important;margin:0 !important;gap:0 !important}
+  html[data-mfapp=inventory] .back-row .inv-back-btn svg,html[data-mfapp=seguninv] .back-row .inv-back-btn svg{width:16px;height:16px}
+  html[data-mfapp=inventory] .sidebar [class*=prepared],html[data-mfapp=seguninv] .sidebar [class*=prepared]{display:none !important}
+  html[data-mfapp=inventory] .stats,html[data-mfapp=seguninv] .stats{gap:8px !important}
+  html[data-mfapp=inventory] .stat,html[data-mfapp=seguninv] .stat{flex:1 1 calc(50% - 8px) !important;min-width:calc(50% - 8px) !important;padding:6px 8px !important;gap:6px !important}
+  html[data-mfapp=inventory] .stat .lb,html[data-mfapp=seguninv] .stat .lb{letter-spacing:.3px !important;white-space:normal !important;line-height:1.15 !important}
+  html[data-mfapp=inventory] .sh,html[data-mfapp=seguninv] .sh{flex-wrap:wrap !important;gap:8px !important}
+  html[data-mfapp=inventory] .sh>*,html[data-mfapp=seguninv] .sh>*{min-width:0;max-width:100%}
+  html[data-mfapp=inventory] .sh>div[style*="margin-left:auto"],html[data-mfapp=seguninv] .sh>div[style*="margin-left:auto"]{flex-wrap:wrap !important;margin-left:0 !important;width:100%}
+  html[data-mfapp=inventory] .sh .sw,html[data-mfapp=seguninv] .sh .sw{flex:1 1 160px;min-width:0}
+  html[data-mfapp=inventory] .sh .sw input,html[data-mfapp=seguninv] .sh .sw input{width:100% !important}
+  html[data-mfapp=inventory] .page,html[data-mfapp=seguninv] .page{padding-left:8px !important;padding-right:8px !important}
+}
+
+/* ---------- Main dashboard ---------- */
+@media (max-width:760px){
+  html[data-mfapp=main] #db-stat-row{grid-template-columns:repeat(3,minmax(0,1fr)) !important;height:auto !important;gap:6px !important}
+  html[data-mfapp=main] .stat-row{grid-template-columns:repeat(auto-fit,minmax(96px,1fr)) !important;height:auto !important}
+  html[data-mfapp=main] .stat-card{min-width:0 !important;height:auto !important;min-height:38px}
+  html[data-mfapp=main] .stat-lbl{white-space:normal !important;overflow-wrap:normal !important;word-break:keep-all !important;line-height:1.15;letter-spacing:0 !important;font-size:.5rem !important}
+  html[data-mfapp=main] .page [style*="flex-wrap:nowrap"][style*="overflow-x:auto"]{flex-wrap:wrap !important;overflow-x:visible !important}
+  html[data-mfapp=main] #page-alltask .form-card [style*="flex-wrap:nowrap"]>div{flex:1 1 100% !important;min-width:0 !important}
+  html[data-mfapp=main] #page-alltask .form-card [style*="flex-wrap:nowrap"]>div input[type=date]{width:auto !important;flex:1 1 0 !important;min-width:0 !important}
+  html[data-mfapp=main] .remarks-preview{max-width:none !important;white-space:normal !important}
+}
+/* ---------- Technician Task ---------- */
+@media (max-width:760px){
+  html[data-mfapp=techtask] .bottom-tab-bar{overflow:hidden !important}
+  html[data-mfapp=techtask] .bottom-tab-bar .tab-item{flex:1 1 0 !important;min-width:0 !important;padding:7px 0 !important}
+  html[data-mfapp=techtask] .bottom-tab-bar .tab-label{white-space:nowrap;overflow:hidden;text-overflow:clip;max-width:100%;letter-spacing:0 !important}
+}
+</style>
+<script id="mobile-fit-js">
+(function(){
+  if(window.__mfInit) return; window.__mfInit=true;
+  var MQ=window.matchMedia('(max-width:760px)');
+  var FORCE='table:has(> #at-tbody),table:has(> #mt-tbody),[data-mf="on"]';
+  try{document.querySelector(FORCE)}catch(e){FORCE='[data-mf="on"]';}
+  function headers(tbl){
+    var th=tbl.tHead; if(!th) return null;
+    var rows=[].slice.call(th.rows); if(!rows.length) return null;
+    var grid=[];
+    rows.forEach(function(r,ri){
+      var c=0; grid[ri]=grid[ri]||[];
+      [].forEach.call(r.cells,function(cell){
+        if(cell.hidden || cell.style.display==='none') return;
+        while(grid[ri][c]!==undefined) c++;
+        var cs=Math.max(1,cell.colSpan||1), rs=Math.max(1,cell.rowSpan||1);
+        var t=(cell.innerText||cell.textContent||'').replace(/\s+/g,' ').replace(/[▲▼↑↓⇅⬍]/g,'').trim();
+        if(cell.querySelector('input[type=checkbox]') && !t) t='Select';
+        for(var k=0;k<rs;k++) for(var j=0;j<cs;j++){ grid[ri+k]=grid[ri+k]||[]; grid[ri+k][c+j]=t; }
+        c+=cs;
+      });
+    });
+    var last=grid[grid.length-1]||[], top=grid[0]||[], out=[];
+    for(var i=0;i<Math.max(last.length,top.length);i++){
+      var a=last[i]||'', b=top[i]||'';
+      out[i]= (a && b && a!==b && grid.length>1) ? (b+' · '+a) : (a||b);
+    }
+    return out;
+  }
+  function colCount(tbl,h){
+    if(h) return h.length;
+    var r=tbl.rows[0]; if(!r) return 0; var n=0; [].forEach.call(r.cells,function(c){n+=c.colSpan||1}); return n;
+  }
+  function label(tbl,h){
+    var rows=tbl.tBodies.length?[].concat.apply([],[].map.call(tbl.tBodies,function(b){return [].slice.call(b.rows)})):[];
+    if(tbl.tFoot) rows=rows.concat([].slice.call(tbl.tFoot.rows));
+    var n=h.length;
+    rows.forEach(function(r){
+      if(r.__mfDone===r.cells.length) return;
+      var cells=r.cells, c=0;
+      if(cells.length===1 && (cells[0].colSpan||1)>=Math.min(n,2)){ r.classList.add('mf-full'); r.__mfDone=1; return; }
+      [].forEach.call(cells,function(cell,idx){
+        if(cell.hidden || cell.style.display==='none') return;
+        var l=h[c]||''; if((cell.colSpan||1)>1 && !l) l='';
+        if(cell.getAttribute('data-label')===null || cell.__mfAuto) { cell.setAttribute('data-label',l); cell.__mfAuto=1; }
+        if(idx===0 && /^(#|sl|sl\.?|no\.?|s\/n|serial no\.?|sn)$/i.test(l) && /^\s*\d{1,5}\s*$/.test(cell.textContent)) cell.classList.add('mf-num');
+        c+=cell.colSpan||1;
+      });
+      r.__mfDone=cells.length;
+    });
+  }
+  function visible(el){ return !!(el.offsetWidth||el.offsetHeight||el.getClientRects().length); }
+  function avail(tbl){
+    var p=tbl.parentElement, w=document.documentElement.clientWidth;
+    while(p && p!==document.body){
+      var cs=getComputedStyle(p);
+      if(cs.display!=='contents' && cs.display.indexOf('inline')!==0){
+        var pw=p.clientWidth - (parseFloat(cs.paddingLeft)||0) - (parseFloat(cs.paddingRight)||0);
+        if(pw>0) return Math.min(pw, w);
+      }
+      p=p.parentElement;
+    }
+    return w;
+  }
+  function optOut(tbl){
+    return tbl.closest('[data-mf="off"],.flatpickr-calendar,.fc,.ui-datepicker,#tr-detail-ov') || tbl.getAttribute('data-mf')==='off' || tbl.parentElement && tbl.parentElement.closest('td,th');
+  }
+  function scan(){
+    if(!MQ.matches) return;
+    var tbls=document.getElementsByTagName('table');
+    for(var i=0;i<tbls.length;i++){
+      var t=tbls[i];
+      if(optOut(t)) continue;
+      if(t.classList.contains('mf-cards')){
+        var hn=headers(t);
+        if(hn && hn.join('|')!==(t.__mfH||[]).join('|')){ t.__mfH=hn; [].forEach.call(t.rows,function(r){r.__mfDone=0;}); }
+        if(t.__mfH) label(t,t.__mfH); continue;
+      }
+      if(t.classList.contains('mf-scroll')){
+        var hs=headers(t), sig=hs?hs.join('|'):'';
+        if(sig===t.__mfSig) continue;
+        t.__mfSig=sig; t.classList.remove('mf-scroll');
+      }
+      if(!visible(t)) continue;
+      var fr=t.tBodies[0] && t.tBodies[0].rows[0];
+      var force=t.matches(FORCE);
+      if(t.classList.contains('mcard')){                 // older built-in card mode: take it over so labels never overlap
+        t.classList.remove('mcard'); t.classList.add('no-mcard'); force=true;
+        [].forEach.call(t.querySelectorAll('td[data-label],th[data-label]'),function(c){ if(!c.__mfAuto) c.removeAttribute('data-label'); });
+      }
+      if(t.classList.contains('no-mcard') && t.__mfWasM) force=true;
+      if(force && t.classList.contains('no-mcard')) t.__mfWasM=1;
+      if(!force){
+        if(fr && getComputedStyle(fr).display!=='table-row') continue;   // app already has its own phone layout
+        if(getComputedStyle(t).display!=='table') continue;
+      }
+      var h=headers(t), n=colCount(t,h), need=t.scrollWidth, room=avail(t);
+      var cramped=n>=7;
+      if(!cramped && t.tBodies[0]){ var rr=t.tBodies[0].rows; for(var a=0;a<Math.min(rr.length,4)&&!cramped;a++){ for(var b2=0;b2<rr[a].cells.length;b2++){ var cl=rr[a].cells[b2]; if(cl.scrollWidth>cl.clientWidth+3 && cl.clientWidth>0){cramped=true;break;} } } }
+      if(need<=room+2 && !cramped && !force) continue;           // fits and readable: leave it alone
+      var hasRowspan=t.tBodies[0] && t.tBodies[0].querySelector('td[rowspan]:not([rowspan="1"]),th[rowspan]:not([rowspan="1"])');
+      if(h && n>=3 && n<=16 && !hasRowspan && h.filter(Boolean).length>=Math.ceil(n*0.6)){
+        t.__mfH=h; label(t,h); t.classList.add('mf-cards');
+      } else {
+        t.__mfSig=h?h.join('|'):''; t.classList.add('mf-scroll');
+      }
+    }
+  }
+  var timer=null;
+  function soon(){ if(timer) return; timer=setTimeout(function(){ timer=null; try{scan()}catch(e){} },120); }
+  function start(){
+    scan();
+    try{ new MutationObserver(function(){ if(MQ.matches) soon(); }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','hidden']}); }catch(e){}
+    setInterval(function(){ if(MQ.matches && !document.hidden) soon(); },1500);
+    window.addEventListener('resize',soon);
+    if(MQ.addEventListener) MQ.addEventListener('change',soon);
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',start); else start();
+  window.mfScan=scan;
+})();
+</script>
+
 </body>
 </html>
