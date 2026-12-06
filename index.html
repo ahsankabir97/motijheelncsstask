@@ -11757,6 +11757,13 @@ button {
 
         /* ── MY DEVICE tab ── */
         .tab-badge.dev-badge { background: rgba(180,83,9,0.95); }
+        /* My Device: blinks for a technician who has devices (any user whose name has a Provided device) */
+        @keyframes mdBlink { 0%,100%{opacity:1;transform:scale(1);filter:drop-shadow(0 0 0 rgba(251,191,36,0));} 50%{opacity:.35;transform:scale(1.18);filter:drop-shadow(0 0 7px rgba(251,191,36,.95));} }
+        @keyframes mdGlow { 0%,100%{box-shadow:0 0 0 0 rgba(251,191,36,0);} 50%{box-shadow:0 0 12px 2px rgba(251,191,36,.7);} }
+        .tab-item.md-blink .tab-icon{animation:mdBlink 1s ease-in-out infinite;}
+        .tab-item.md-blink .tab-label{animation:mdBlink 1s ease-in-out infinite;color:#fcd34d;}
+        .tab-item.md-blink .tab-badge{animation:mdGlow 1s ease-in-out infinite;}
+
         .md-pills { display:flex; gap:6px; flex-wrap:wrap; }
         .md-pill { border:1px solid rgba(100,116,139,.35); background:#fff; color:#334155; font-family:'Outfit',sans-serif; font-weight:700; font-size:0.68rem; padding:6px 12px; border-radius:20px; cursor:pointer; display:inline-flex; align-items:center; gap:6px; }
         /* unselected = white, selected = orange. Specificity is deliberately higher than the global 'glass-all' button script (which freezes each button's first colour inline). */
@@ -13547,6 +13554,12 @@ loadLeaveEntries();
         return '';
     }
     function mdKey(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9\u0980-\u09ff]+/g, ''); }
+    function mdSelfNames() {
+        const a = [];
+        if (!currentUser) return a;
+        [currentUser.name, currentUser.username].forEach(x => { const k = mdKey(x); if (k && a.indexOf(k) === -1) a.push(k); });
+        return a;
+    }
     function mdMyNames() {
         if (!mdIsTech()) return null;
         const a = [];
@@ -13572,8 +13585,8 @@ loadLeaveEntries();
     function mdIsValidTech(name) { return mdIsMine(name, mdTechKeys()); }
     function mdIsValidAssigner(name) { const k = mdKey(name); return MD_ASSIGNERS.indexOf(k) !== -1; }
 
-    function mdCollectCurrent() {
-        const data = _mdData || {}, logs = data.serialLog || {}, me = mdMyNames(), out = [];
+    function mdCollectCurrent(forceMe) {
+        const data = _mdData || {}, logs = data.serialLog || {}, me = forceMe || mdMyNames(), out = [];
         Object.keys(data).forEach(k => {
             if (MD_SKIP.indexOf(k) !== -1) return;
             const list = data[k]; if (!list || typeof list !== 'object') return;
@@ -13633,12 +13646,14 @@ loadLeaveEntries();
         if (_mdUnsub) { try { _mdUnsub(); } catch (e) {} _mdUnsub = null; }
         _mdData = null; _mdErr = false; _mdTries = 0;
         const b = document.getElementById('myDeviceNavBadge'); if (b) b.style.display = 'none';
+        const _mt = document.getElementById('tab-mydevice'); if (_mt) _mt.classList.remove('md-blink');
     }
     function mdRefresh() {
         if (!currentUser) return;
         const n = mdCollectCurrent().length;
         const b = document.getElementById('myDeviceNavBadge');
         if (b) { b.textContent = n; b.style.display = n > 0 ? 'block' : 'none'; }
+        const _mt = document.getElementById('tab-mydevice'); if (_mt) { const _self = mdSelfNames(); _mt.classList.toggle('md-blink', _self.length > 0 && mdCollectCurrent(_self).length > 0); }
         const c = document.getElementById('mdCurCount'); if (c) c.textContent = n;
         const sec = document.getElementById('section-mydevice');
         if (sec && sec.classList.contains('active')) mdRender();
@@ -17116,6 +17131,26 @@ html body .ab.r{color:#ef6c00 !important;border-color:rgba(239,108,0,.3) !import
 html body .ab.r:hover{background:#ef6c00 !important;color:#fff !important;border-color:#ef6c00 !important;}
 html body .ab.p{color:#1f4fb2 !important;}
 html body .ab.p:hover{color:#fff !important;}
+
+/* Ticket ID under the MAC: slightly bigger, same colour as the time under the date */
+html body td.ts.ts-prov .tk-sub,html body tr.provided-highlight td.ts .tk-sub,html body tr[data-status="Provided"] td.ts .tk-sub{font-size:12.5px !important;font-weight:800 !important;color:#c2410c !important;line-height:1.25 !important;margin-top:2px !important;font-family:'Exo 2','Plus Jakarta Sans',sans-serif !important;letter-spacing:.2px !important;}
+/* Comments on a device (MAC) */
+.cmt-sub{display:block;width:0;min-width:100%;box-sizing:border-box;margin:3px 0 0;text-align:center;white-space:normal;word-break:break-word;overflow-wrap:anywhere;line-height:1.25;}
+html body td.ts .cmt-sub .cmt-line{font:700 11px 'Plus Jakarta Sans',sans-serif !important;color:#6d28d9 !important;white-space:normal !important;overflow-wrap:anywhere;word-break:break-word;}
+html body td.ts .cmt-sub .cmt-line b{font-weight:800;color:#5b21b6 !important;}
+html body td.ts .cmt-sub .cmt-more{font:700 9.5px 'Plus Jakarta Sans',sans-serif !important;color:#8b5cf6 !important;}
+html body td.ts .cmt-sub .cmt-x{display:inline-block;margin-left:3px;cursor:pointer;color:#dc2626 !important;font:800 10px 'Plus Jakarta Sans',sans-serif !important;opacity:.75;}
+html body td.ts .cmt-sub .cmt-x:hover{opacity:1;}
+#cmtModal .cmt-del{background:none;border:none;cursor:pointer;font-size:12px;padding:0 2px;opacity:.7;}
+#cmtModal .cmt-del:hover{opacity:1;}
+.cmt-badge{display:inline-flex;align-items:center;gap:2px;margin-left:6px;padding:0 6px;height:16px;border-radius:9px;background:rgba(124,58,237,.12);border:1px solid rgba(124,58,237,.35);color:#6d28d9 !important;font:800 9.5px 'Plus Jakarta Sans',sans-serif;vertical-align:middle;white-space:nowrap;}
+html body td.ts .cmt-badge{color:#6d28d9 !important;}
+#cmtModal .cmt-list{max-height:42vh;overflow:auto;display:flex;flex-direction:column;gap:7px;margin:8px 0 12px;padding-right:2px;}
+#cmtModal .cmt-item{background:rgba(124,58,237,.06);border:1px solid rgba(124,58,237,.22);border-radius:10px;padding:7px 11px;}
+#cmtModal .cmt-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font:800 11px 'Plus Jakarta Sans',sans-serif;color:#5b21b6;margin-bottom:2px;}
+#cmtModal .cmt-meta span{font-weight:700;color:#64748b;font-size:10px;}
+#cmtModal .cmt-text{font:600 12.5px 'Plus Jakarta Sans',sans-serif;color:#0f1f4d;white-space:pre-wrap;word-break:break-word;line-height:1.4;}
+#cmtModal .cmt-empty{padding:16px 8px;text-align:center;color:#64748b;font:600 12px 'Plus Jakarta Sans',sans-serif;}
 </style>
 </head>
 <body>
@@ -17651,6 +17686,22 @@ html body .ab.p:hover{color:#fff !important;}
   </div>
 </div>
 
+<div class="mbg" id="cmtModal" onclick="if(event.target===this)closeCmt()">
+  <div class="modal" style="max-width:520px;width:95%;height:auto;max-height:92vh;display:flex;flex-direction:column;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:2px;">
+      <h3 style="margin:0;display:flex;align-items:center;gap:8px;">💬 Comments <span id="cmtTitle" style="font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:700;color:var(--accent2);background:rgba(59,130,246,.1);padding:3px 10px;border-radius:7px;"></span></h3>
+      <button onclick="closeCmt()" style="background:rgba(198,40,40,.1);border:1.5px solid rgba(198,40,40,.25);color:#b91c1c;border-radius:7px;width:28px;height:28px;cursor:pointer;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;">✕</button>
+    </div>
+    <div id="cmtInfo" style="font:700 12px 'Plus Jakarta Sans',sans-serif;color:var(--text2);margin:4px 0 0;"></div>
+    <div id="cmtList" class="cmt-list"></div>
+    <div class="fg" style="margin-bottom:8px;"><label>Add a comment</label><textarea id="cmtText" rows="3" maxlength="500" placeholder="Write your comment... (Ctrl+Enter to send)" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();addCmt();}"></textarea></div>
+    <div class="mbtns" style="margin-top:6px;">
+      <button class="btn btn-g" onclick="copySerial(window._cmtSerial||'')">📋 Copy MAC</button>
+      <button class="btn btn-b" onclick="addCmt()">💬 Add Comment</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast"></div>
 <__S_OPEN__>
 /* FIX: stale local copy (old Sheets/July data) must never be merged back into Firebase. One time per browser:
@@ -18114,6 +18165,7 @@ function serialHistColor(action){
     case 'Done': return '#1b7a3d';
     case 'Deleted': return '#c62828';
     case 'Unassigned': return '#5b21b6';
+    case 'Comment': return '#7c3aed';
     default: return 'var(--accent2)';
   }
 }
@@ -18147,6 +18199,7 @@ function copySerial(txt){
   if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(txt).then(done).catch(fb);else fb();
 }
 function showSerialHistory(serial){
+  clearTimeout(window._stT);
   if(!D.serialLog)D.serialLog={};
   const log=(D.serialLog[serial]||[]).slice().sort((a,b)=>new Date(a.date)-new Date(b.date));
   const modal=document.getElementById('serialHistModal');
@@ -18728,7 +18781,7 @@ const dvBadge=document.getElementById('b-deleted-view');
       <tbody>${items.map((it,i)=>`<tr data-status="${it.status}" class="${it.status==='Provided'?'provided-highlight':''}">
         <td class="tm">${i+1}</td>
         <td class="tn">${hl(it.name,engQ)}</td>
-        <td class="ts${it.status==='Provided'?' ts-prov':''}" style="font-weight:700;cursor:pointer;" title="Click = copy • Double-click = history" onclick="event.stopPropagation();copySerial('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,engQ)}${it.ticket&&it.status==='Provided'?`<div class="tk-sub" title="Linked ticket${it.client?' · '+e(it.client):''}">${hl(it.ticket,engQ)}</div>`:''}</td>
+        <td class="ts${it.status==='Provided'?' ts-prov':''}" style="font-weight:700;cursor:pointer;" title="Click = add / view comments • Double-click = history" onclick="event.stopPropagation();serialTap('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,engQ)}${it.ticket&&it.status==='Provided'?`<div class="tk-sub" title="Linked ticket${it.client?' · '+e(it.client):''}">${hl(it.ticket,engQ)}</div>`:''}</td>
         <td><span class="status ${it.status==='IN-Hand'?'si':it.status==='Done'?'sd':'sp'}">${it.status}</span></td>
         <td class="tm">${e(it.tech||'—')}</td>
         <td class="tt">${fd(it.date)}${(it.date&&it.status==='Provided')?`<div class="tt-time" style="font-size:10px !important;font-weight:800 !important;color:#c2410c !important;line-height:1.1 !important;margin-top:1px;font-family:'Exo 2',sans-serif !important">${new Date(it.date).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:true})}</div>`:''}</td>
@@ -18780,7 +18833,7 @@ const dvBadge=document.getElementById('b-deleted-view');
   else dw.innerHTML=`<table><thead><tr><th>#</th><th>Item Name</th><th>Serial / MAC</th><th>Client ID</th><th>Ticket ID</th><th>Technician</th><th>Engineer</th><th>Date</th><th>Remarks</th><th></th></tr></thead><tbody>${di.map((it,i)=>`<tr>
     <td class="tm">${i+1}</td>
     <td class="tn">${hl(it.name,q)}</td>
-    <td class="ts" style="cursor:pointer;" title="Click = copy • Double-click = history" onclick="event.stopPropagation();copySerial('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,q)}</td>
+    <td class="ts" style="cursor:pointer;" title="Click = add / view comments • Double-click = history" onclick="event.stopPropagation();serialTap('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,q)}</td>
     <td class="tm">${e(it.client||'')}</td>
     <td class="tm" style="white-space:nowrap;">${e(it.ticket||'')}</td>
     <td class="tm">${e(it.tech||'')}</td>
@@ -18840,7 +18893,7 @@ const dvBadge=document.getElementById('b-deleted-view');
     else{const _unHtml=`<table class="un-fixed"><thead><tr><th class="un-w-n">#</th><th>Item Name</th><th class="un-w-s">Serial / MAC</th><th class="un-w-d">Date Added</th><th>Remarks</th><th class="un-w-a">Assign To →</th><th class="un-w-x"></th></tr></thead><tbody>${un.map((it,i)=>`<tr>
       <td class="tm">${i+1}</td>
       <td class="tn">${hl(it.name,q)}${it._prevEngineer?`<div style="font-size:9.5px;color:var(--muted);font-weight:600;margin-top:2px;">Previously: ${e(cap(it._prevEngineer))} (deleted user)</div>`:''}</td>
-      <td class="ts" style="cursor:pointer;" title="Click = copy • Double-click = history" onclick="event.stopPropagation();copySerial('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,q)}</td>
+      <td class="ts" style="cursor:pointer;" title="Click = add / view comments • Double-click = history" onclick="event.stopPropagation();serialTap('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,q)}</td>
       <td class="tm" style="color:#1a4fa0;font-weight:800;white-space:nowrap;">${unAddedFmt(it)}</td>
       <td class="tm">${e(it.remarks||'')}</td>
       <td style="white-space:nowrap;"><div class="ar">${ENGS.filter(eng=>canAct('assign',eng)).map(eng=>`<button class="ab" onclick="authGuard('assign','${eng}',()=>assignPool('${it.id}','${eng}'))">${cap(eng)}</button>`).join('')}</div></td>
@@ -18862,7 +18915,7 @@ const dvBadge=document.getElementById('b-deleted-view');
     else delW.innerHTML=`<table style="min-width:100%"><thead><tr><th>#</th><th>Item Name</th><th>Serial / MAC</th><th>Was In</th><th>Status</th><th>Deleted By</th><th>Reason</th><th>Deleted On</th><th>Restore</th>${_currentUser==='admin'?'<th>Del</th>':''}</tr></thead><tbody>${del.map((it,i)=>`<tr>
       <td class="tm">${i+1}</td>
       <td class="tn">${hl(it.name,q)}</td>
-      <td class="ts" style="cursor:pointer;" title="Click = copy • Double-click = history" onclick="event.stopPropagation();copySerial('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,q)}</td>
+      <td class="ts" style="cursor:pointer;" title="Click = add / view comments • Double-click = history" onclick="event.stopPropagation();serialTap('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${hl(it.serial,q)}</td>
       <td><span class="tag-e">${e(it._deletedFrom||'—')}</span></td>
       <td><span class="status ${it.status==='IN-Hand'?'si':it.status==='Done'?'sd':it.status==='Provided'?'sp':'si'}">${it.status||'—'}</span></td>
       <td class="tm" style="font-weight:700;color:var(--accent2);">${e(it._deletedBy?cap(it._deletedBy):'—')}</td>
@@ -18937,7 +18990,7 @@ const dvBadge=document.getElementById('b-deleted-view');
             <tbody>${radioRows.map((r,i) => `<tr>
               <td class="tm">${i+1}</td>
               <td class="tn">${e(r.name)}</td>
-              <td class="ts" style="cursor:pointer;" title="Click = copy • Double-click = history" onclick="event.stopPropagation();copySerial('${r.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${r.serial}')">${e(r.serial)}</td>
+              <td class="ts" style="cursor:pointer;" title="Click = add / view comments • Double-click = history" onclick="event.stopPropagation();serialTap('${r.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${r.serial}')">${e(r.serial)}</td>
               <td><span class="tag-e" style="color:${ENG_COLORS[r._eng?.toLowerCase()]||'var(--accent2)'};">${e(r._eng)}</span></td>
               <td><span class="status ${r.status==='IN-Hand'?'si':r.status==='Done'?'sd':r.status==='Provided'?'sp':'si'}">${r.status==='IN-Hand'?'In Hand':r.status||'Unassigned'}</span></td>
               <td class="tm">${e(r.tech||'—')}</td>
@@ -18955,7 +19008,7 @@ function allRowHtml(r,i,q){
   return `<tr>
     <td class="tm">${i+1}</td>
     <td class="tn">${hl(r.name,q)}</td>
-    <td class="ts" style="cursor:pointer;" title="Click = copy • Double-click = history" onclick="event.stopPropagation();copySerial('${r.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${r.serial}')">${hl(r.serial,q)}</td>
+    <td class="ts" style="cursor:pointer;" title="Click = add / view comments • Double-click = history" onclick="event.stopPropagation();serialTap('${r.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${r.serial}')">${hl(r.serial,q)}</td>
     <td><span class="tag-e" style="font-size:10px;padding:3px 9px;font-weight:800;">${e(r._eng)}</span></td>
     <td><span class="status ${r.status==='IN-Hand'?'si':r.status==='Done'?'sd':r.status==='Provided'?'sp':'si'}">${r.status==='IN-Hand'?'In Hand':r.status}</span></td>
     <td class="tm">${e(r.client||'—')}</td>
@@ -19498,7 +19551,7 @@ function renderDeletedViewPage(){
       html += `<tr>
         <td class="tm">${i+1}</td>
         <td class="tn">${e(it.name)}</td>
-        <td class="ts" style="cursor:pointer;" title="Click = copy • Double-click = history" onclick="event.stopPropagation();copySerial('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${e(it.serial)}</td>
+        <td class="ts" style="cursor:pointer;" title="Click = add / view comments • Double-click = history" onclick="event.stopPropagation();serialTap('${it.serial}')" ondblclick="event.stopPropagation();showSerialHistory('${it.serial}')">${e(it.serial)}</td>
         <td><span class="tag-e">${e(it._deletedFrom||'—')}</span></td>
         <td><span class="status ${it.status==='IN-Hand'?'si':it.status==='Done'?'sd':it.status==='Provided'?'sp':'si'}">${it.status||'—'}</span></td>
         <td class="tm" style="font-weight:700;color:var(--accent2);">${e(it._deletedBy?cap(it._deletedBy):'—')}</td>
@@ -21674,6 +21727,87 @@ html body button.inv-back-btn.inv-back-btn:hover{transform:translateY(-1px) !imp
 html body button.inv-back-btn.inv-back-btn:hover .bk-ic{transform:translateX(-3px)}
 html body button.inv-back-btn.inv-back-btn:active{transform:scale(.96) !important}
 </style>
+<__S_OPEN__>
+/* ===== Device comments: any logged-in user can click a MAC and add a comment (comment only - nothing else is changed) ===== */
+(function(){
+  function list(serial){ try{ return ((D.serialLog||{})[serial]||[]).filter(function(h){return h&&h.action==='Comment';}); }catch(x){ return []; } }
+  function canDel(h){ return !!_currentUser && (_currentUser==='admin' || h.by===_currentUser); }
+  function ck(h){ return String(h.date)+'|'+String(h.by||''); }
+  window.delCmt=function(serial,key){
+    var arr=(D.serialLog||{})[serial]||[], idx=-1;
+    for(var i=0;i<arr.length;i++){ if(arr[i]&&arr[i].action==='Comment'&&ck(arr[i])===key){ idx=i; break; } }
+    if(idx<0) return;
+    if(!canDel(arr[idx])){ toast('🚫 You can delete only your own comment'); return; }
+    if(!confirm('Delete this comment?')) return;
+    arr.splice(idx,1);
+    save();
+    try{ if(window._cmtSerial===serial && document.getElementById('cmtModal').classList.contains('open')) render(); }catch(x){}
+    try{ decorate(); }catch(x){}
+    toast('🗑 Comment deleted');
+  };
+  window.serialTap=function(serial){
+    clearTimeout(window._stT);
+    window._stT=setTimeout(function(){ openCmt(serial); },260);   // double-click = history, single click = comments
+  };
+  function render(){
+    var serial=window._cmtSerial||'';
+    document.getElementById('cmtTitle').textContent=serial;
+    var it=null; try{ it=findItemBySerial(serial); }catch(x){}
+    document.getElementById('cmtInfo').innerHTML = it ? (e(it.name||'—')+' · '+e(it.status||'—')+(it.tech?' · '+e(it.tech):'')+(it.ticket?' · '+e(it.ticket):'')) : '';
+    var arr=list(serial).slice().sort(function(a,b){return new Date(a.date)-new Date(b.date);});
+    var box=document.getElementById('cmtList');
+    box.innerHTML = arr.length ? arr.map(function(h){
+      return '<div class="cmt-item"><div class="cmt-meta">'+e(h.by?cap(h.by):'—')+'<span>'+fdt(h.date)+(canDel(h)?' <button class="cmt-del" title="Delete comment" onclick="event.stopPropagation();delCmt(\''+serial.replace(/\\/g,'')+'\',\''+ck(h)+'\')">🗑</button>':'')+'</span></div><div class="cmt-text">'+e(h.detail||'')+'</div></div>';
+    }).join('') : '<div class="cmt-empty">No comments yet. Be the first to add one.</div>';
+    box.scrollTop=box.scrollHeight;
+  }
+  function openCmt(serial){
+    if(!_currentUser){ toast('🔒 Please login first to add a comment'); return; }
+    window._cmtSerial=serial;
+    document.getElementById('cmtText').value='';
+    render();
+    document.getElementById('cmtModal').classList.add('open');
+    setTimeout(function(){ var t=document.getElementById('cmtText'); if(t) t.focus(); },80);
+  }
+  window.closeCmt=function(){ var m=document.getElementById('cmtModal'); if(m) m.classList.remove('open'); };
+  window.addCmt=function(){
+    var serial=window._cmtSerial, t=document.getElementById('cmtText'), txt=(t.value||'').trim();
+    if(!_currentUser){ toast('🔒 Please login first'); return; }
+    if(!txt){ toast('⚠️ Write a comment first'); return; }
+    if(!D.serialLog) D.serialLog={};
+    if(!D.serialLog[serial]) D.serialLog[serial]=[];
+    D.serialLog[serial].push({date:new Date().toISOString(),action:'Comment',detail:txt.slice(0,500),by:_currentUser});
+    save();
+    t.value='';
+    render();
+    try{ decorate(); }catch(x){}
+    toast('💬 Comment added');
+  };
+  document.addEventListener('keydown',function(ev){ if(ev.key==='Escape') window.closeCmt(); });
+
+  /* comments are shown under the MAC (and under the ticket id), wrapped - like the ticket id */
+  function decorate(){
+    document.querySelectorAll('td.ts').forEach(function(td){
+      var m=(td.getAttribute('onclick')||'').match(/serialTap\('([^']*)'\)/); if(!m) return;
+      var arr=list(m[1]).slice().sort(function(a,b){return new Date(a.date)-new Date(b.date);});
+      var box=td.querySelector('.cmt-sub'), ob=td.querySelector('.cmt-badge'); if(ob) ob.remove();
+      if(!arr.length){ if(box) box.remove(); return; }
+      var last=arr[arr.length-1], sig=arr.length+'|'+last.date+'|'+last.detail+'|'+(_currentUser||'');
+      if(box && box.getAttribute('data-sig')===sig) return;
+      if(!box){ box=document.createElement('div'); box.className='cmt-sub'; td.appendChild(box); }
+      box.setAttribute('data-sig',sig);
+      var show=arr.slice(-2), more=arr.length-show.length;
+      box.innerHTML=(more>0?'<div class="cmt-more">+'+more+' earlier comment'+(more>1?'s':'')+'</div>':'')+
+        show.map(function(h){ return '<div class="cmt-line"><b>'+e(h.by?cap(h.by):'—')+':</b> '+e(h.detail||'')+(canDel(h)?' <span class="cmt-x" title="Delete comment" onclick="event.stopPropagation();delCmt(\''+m[1]+'\',\''+ck(h)+'\')">✕</span>':'')+'</div>'; }).join('');
+      box.title='Click to view / add comments';
+    });
+  }
+  var _t=null;
+  function later(){ clearTimeout(_t); _t=setTimeout(function(){ try{decorate();}catch(x){} },60); }
+  try{ new MutationObserver(later).observe(document.body,{childList:true,subtree:true}); }catch(x){}
+  later();
+})();
+<__S_CLOSE__>
 </body>
 </html>
 
