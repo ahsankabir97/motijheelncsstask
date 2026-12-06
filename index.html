@@ -415,7 +415,7 @@ const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzLrnx5cLKn1jP1W4sEK
   };
 
   // On Done: Used devices -> moved to the Inventory "Done" list; Returned devices -> back to the engineer's In-Hand (ticket cleared)
-  window._invFinalizeDevices = async function(used, returned, ticket, byName) {
+  window._invFinalizeDevices = async function(used, returned, ticket, byName, keep) {
     const cap = x => String(x||'').charAt(0).toUpperCase() + String(x||'').slice(1);
     const res = await runTransaction(ref(_invDb, 'inventory'), cur => {
       if (cur == null) return cur;
@@ -449,6 +449,13 @@ const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzLrnx5cLKn1jP1W4sEK
         cur.done = doneArr; n++;
         log(d.serial, 'Done', 'Marked Done — Tech: ' + (ticket.assignTech || '—') + ', Client: ' + (ticket.clientCode || '—') + ', Ticket: ' + (ticket.tki || '—'));
       });
+      // Tech In-Hand: ticket is done, but the device stays "Provided" to the technician. The ticket/client link is KEPT (ticket ID stays visible);
+      // the device must be returned manually later from the Inventory Report.
+      (keep || []).forEach(d => {
+        const f = find(d.serial); if (!f) return;
+        f.it.ticket = ticket.tki || f.it.ticket || ''; f.it.client = ticket.clientCode || f.it.client || ''; f.it.date = new Date().toISOString(); n++;
+        log(d.serial, 'Tech In-Hand', 'Ticket ' + (ticket.tki || '—') + ' completed — device kept with ' + (f.it.tech || ticket.assignTech || 'technician') + ' (still Provided, manual return required)');
+      });
       (returned || []).forEach(d => {
         const f = find(d.serial); if (!f) return;
         const prevTech = f.it.tech || 'technician';
@@ -456,7 +463,7 @@ const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzLrnx5cLKn1jP1W4sEK
         log(d.serial, 'Returned', 'Returned from ' + prevTech + ' to ' + cap(f.k) + ' (In-Hand) — Ticket ' + (ticket.tki || '—') + ' completed without this device');
       });
       // Safety net: any device still "Provided" under THIS ticket + technician that was not marked Used goes back to In-Hand automatically
-      const usedSet = new Set((used || []).map(d => String(d.serial)));
+      const usedSet = new Set((used || []).concat(keep || []).map(d => String(d.serial)));
       const tk = String(ticket.tki || '').trim().toUpperCase(), tech = String(ticket.assignTech || '').trim().toLowerCase();
       if (tk) {
         Object.keys(cur).forEach(k => {
@@ -2086,7 +2093,7 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
 .rt-ret-tag{font-size:.52rem;font-weight:800;letter-spacing:.3px;text-transform:uppercase;color:#ea580c;border:1.5px solid #f97316;border-radius:999px;padding:0 5px;line-height:1.5;background:#fff}
 .rt-dev{display:inline-flex;align-items:center;gap:4px;font-size:.62rem;font-weight:700;padding:2px 7px;border-radius:999px;background:#eef2ff;color:#312e81;border:1px solid #c7d2fe;white-space:nowrap}
 #rt-dd-overlay{position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:16px}
-#rt-dd-overlay .rt-dd-box{background:#fff;border-radius:14px;max-width:460px;width:100%;padding:18px 18px 14px;box-shadow:0 20px 50px rgba(0,0,0,.3);max-height:90vh;overflow:auto}
+#rt-dd-overlay .rt-dd-box{background:#fff;border-radius:14px;max-width:540px;width:100%;padding:18px 18px 14px;box-shadow:0 20px 50px rgba(0,0,0,.3);max-height:90vh;overflow:auto}
 #rt-dd-overlay h3{margin:0 0 6px;font-size:1rem;color:#1e1b4b}
 #rt-dd-overlay p{margin:0 0 12px;font-size:.8rem;color:#475569}
 #rt-dd-overlay .rt-dd-row{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #e2e8f0}
@@ -2095,6 +2102,10 @@ button:focus,a:focus,[tabindex]:focus,.tr-click:focus{outline:none !important}
 #rt-dd-overlay .rt-dd-b{border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:6px 14px;font-weight:700;cursor:pointer;font-size:.8rem}
 #rt-dd-overlay .rt-dd-b.used.on{background:#16a34a !important;border-color:#16a34a !important;color:#fff !important}
 #rt-dd-overlay .rt-dd-b.ret.on{background:#f59e0b !important;border-color:#f59e0b !important;color:#fff !important}
+#rt-dd-overlay .rt-dd-b.tih.on{background:#2563eb !important;border-color:#2563eb !important;color:#fff !important}
+#rt-dd-overlay .rt-dd-row{flex-wrap:wrap}
+#rt-dd-overlay .rt-dd-btns{display:flex;gap:6px;flex-wrap:wrap}
+#rt-dd-overlay .rt-dd-b{padding:6px 11px !important}
 #rt-dd-overlay .rt-dd-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 #rt-dd-overlay .rt-dd-foot button{border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer}
 #rt-dd-overlay .rt-dd-cancel{background:#e2e8f0;color:#334155}
@@ -4625,6 +4636,15 @@ function fmtTeam(tm){
   if(tm==='Single Tech & Engineer') return 'Single Technician';
   return tm;
 }
+function teamCell(t){
+  const tm=fmtTeam(t.tm);
+  const tech=String(t.tech||'').trim();
+  if(tm==='Single Technician' && tech){
+    const safe=tech.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    return tm+`<br><span style="color:#c2410c;font-size:.78rem;font-weight:800;line-height:1.2">${safe}</span>`;
+  }
+  return tm;
+}
 function dateTimeCell(t){
   const tm=fmtTimeDisp(t.id);
   return fmtDateDisp(t.date)+(tm?`<br><span style="color:#f97316;font-size:.62rem;font-weight:700">${tm}</span>`:'');
@@ -6185,7 +6205,7 @@ function rtDevLines(t, hideTicket){
   const dv0=t && t.devices;
   if(!dv0 || !dv0.length) return '';
   // Returned (unused) devices are not shown — only the devices actually used stay visible
-  const dv=(Array.isArray(dv0)?dv0:Object.values(dv0)).filter(x=>x && !x.returned);
+  const dv=(Array.isArray(dv0)?dv0:Object.values(dv0)).filter(x=>x && !x.returned && !x.techHand);
   if(!dv.length) return '';
   return '<div class="rt-devs">'+dv.map(x=>x.returned
     ? '<span class="rt-dev rt-dev-ret" title="'+escapeHtml((x.name?x.name+' — ':'')+'Not used, returned to In-Hand')+'">'+escapeHtml(x.serial)+'<span class="rt-ret-tag">Return</span></span>'
@@ -6570,8 +6590,9 @@ function rtOpenDevDone(t, dv){
   ov.innerHTML='<div class="rt-dd-box"><h3><i class="fas fa-box"></i> Devices for ticket '+escapeHtml(t.tki||'')+'</h3>'
     +'<p>Choose what happened to each device given to <b>'+escapeHtml(t.assignTech||'')+'</b>.</p>'
     +dv.map((x,i)=>'<div class="rt-dd-row" data-i="'+i+'"><span class="rt-dd-sn">'+escapeHtml(x.serial)+(x.name?'<small>'+escapeHtml(x.name)+'</small>':'')+'</span>'
-      +'<button type="button" class="rt-dd-b used" data-v="used">Used</button><button type="button" class="rt-dd-b ret" data-v="return">Return</button></div>').join('')
-    +'<div class="rt-dd-foot"><button type="button" class="rt-dd-cancel">Cancel</button><button type="button" class="rt-dd-go">Continue to Done form</button></div></div>';
+      +'<button type="button" class="rt-dd-b used" data-v="used">Used</button><button type="button" class="rt-dd-b ret" data-v="return">Return</button>'
+        +'<button type="button" class="rt-dd-b tih" data-v="tih" title="Ticket done, device stays Provided to the technician (return it manually later from Inventory Report)">Tech In-Hand</button></div>').join('')
+    +'<div class="rt-dd-foot"><button type="button" class="rt-dd-cancel">Cancel</button><button type="button" class="rt-dd-go">Done</button></div></div>';
   document.body.appendChild(ov);
   ov.addEventListener('click',e=>{
     const b=e.target.closest('.rt-dd-b');
@@ -6579,10 +6600,10 @@ function rtOpenDevDone(t, dv){
     if(e.target===ov || e.target.closest('.rt-dd-cancel')){ ov.remove(); return; }
     if(e.target.closest('.rt-dd-go')){
       const rows=Array.from(ov.querySelectorAll('.rt-dd-row'));
-      if(rows.some(r=>!r.getAttribute('data-v'))){ toast('⚠ Choose Used or Return for every device'); return; }
-      const used=[], returned=[];
-      rows.forEach(r=>{ const x=dv[Number(r.getAttribute('data-i'))]; (r.getAttribute('data-v')==='used'?used:returned).push({serial:x.serial,name:x.name||''}); });
-      window._fiberDoneDevices={key:t.firebaseKey, used:used, returned:returned};
+      if(rows.some(r=>!r.getAttribute('data-v'))){ toast('⚠ Choose Used, Return or Tech In-Hand for every device'); return; }
+      const used=[], returned=[], tih=[];
+      rows.forEach(r=>{ const x=dv[Number(r.getAttribute('data-i'))]; const v=r.getAttribute('data-v'); (v==='used'?used:(v==='tih'?tih:returned)).push({serial:x.serial,name:x.name||''}); });
+      window._fiberDoneDevices={key:t.firebaseKey, used:used, returned:returned, tih:tih};
       ov.remove();
       _markFiberTaskDoneCore(t.firebaseKey);
     }
@@ -6735,19 +6756,19 @@ async function submitTicket(){
       window._fiberDonePendingKey = null;
       const doneFiberTicket = (window.fiberTeamTickets||[]).find(x=>x.firebaseKey===doneKey);
       let _dd = window._fiberDoneDevices; window._fiberDoneDevices = null;
-      if(!_dd || _dd.key!==doneKey) _dd = {key:doneKey, used:[], returned:[]};
+      if(!_dd || _dd.key!==doneKey) _dd = {key:doneKey, used:[], returned:[], tih:[]};
       // Remember which devices were returned (unused) so the Completed list can mark them
       let _doneExtra = null;
       if(doneFiberTicket && doneFiberTicket.devices){
-        const retSet = new Set(_dd.returned.map(x=>x.serial));
+        const retSet = new Set(_dd.returned.map(x=>x.serial)); const tihSet = new Set((_dd.tih||[]).map(x=>x.serial));
         const dvAll = Array.isArray(doneFiberTicket.devices) ? doneFiberTicket.devices : Object.values(doneFiberTicket.devices);
-        _doneExtra = { devices: dvAll.map(x=>{ const o={serial:x.serial, name:x.name||''}; if(retSet.has(x.serial)) o.returned=true; return o; }) };
+        _doneExtra = { devices: dvAll.map(x=>{ const o={serial:x.serial, name:x.name||''}; if(retSet.has(x.serial)) o.returned=true; if(tihSet.has(x.serial)) o.techHand=true; return o; }) };
       }
       const ok2 = await window._fbMarkFiberDone(doneKey, _doneExtra);
       if(ok2 && doneFiberTicket && typeof window._invFinalizeDevices==='function'){
         try{
-          const okInv = await window._invFinalizeDevices(_dd.used, _dd.returned, doneFiberTicket, currentUser ? (currentUser.name||currentUser.username) : '');
-          if(_dd.used.length || _dd.returned.length || okInv) setTimeout(()=>toast(okInv ? '📦 Inventory updated — unused devices returned to In-Hand, used devices moved to Done' : '⚠ Task done, but Inventory update failed'),900);
+          const okInv = await window._invFinalizeDevices(_dd.used, _dd.returned, doneFiberTicket, currentUser ? (currentUser.name||currentUser.username) : '', _dd.tih||[]);
+          if(_dd.used.length || _dd.returned.length || (_dd.tih||[]).length || okInv) setTimeout(()=>toast(okInv ? '📦 Inventory updated — unused devices returned to In-Hand, used devices moved to Done, Tech In-Hand devices stay with the technician' : '⚠ Task done, but Inventory update failed'),900);
         }catch(e){ console.error(e); setTimeout(()=>toast('⚠ Task done, but Inventory update failed'),900); }
       }
       if(ok2 && doneFiberTicket && typeof crOnRunningDone==='function') await crOnRunningDone(doneFiberTicket, remarks, macVal);
@@ -6883,7 +6904,7 @@ function buildRows(arr,tbodyId,withDel,isMyTask,startIdx=0){
     <td style="white-space:nowrap">${t.ticket}</td>
     <td><span class="chip chip-cat">${t.cat}</span></td>
     <td>${fmtTaskType(t.tt)}</td>
-    <td>${fmtTeam(t.tm)}</td>
+    <td>${teamCell(t)}</td>
     <td style="color:var(--blue);font-weight:700">${t.eng}</td>
     <td id="bnoc-cell-${t.firebaseKey||t.id}">
       ${renderBnocCell(t)}
@@ -7212,7 +7233,7 @@ function openTaskDetail(kind,whoEnc,col){
   const whoLabel=who==='*'?'All '+(kind==='tech'?'Technicians':'Engineers'):who;
   const colLabel=TR_COL_LABEL[col]||col;
   const full=kind==='eng';
-  const rows=list.map((t,i)=>full?`<tr><td>${i+1}</td><td>${dateTimeCell(t)}</td><td><b>${esc(t.ticket)}</b></td><td>${esc(t.cat)}</td><td>${esc(fmtTaskType(t.tt))}</td><td>${esc(fmtTeam(t.tm))}</td><td>${esc(t.eng)}</td><td>${esc(t.bnoc)}</td><td>${esc(t.mac)}</td><td>${esc(t.wifi)}</td><td class="l">${esc(t.remarks)}</td></tr>`
+  const rows=list.map((t,i)=>full?`<tr><td>${i+1}</td><td>${dateTimeCell(t)}</td><td><b>${esc(t.ticket)}</b></td><td>${esc(t.cat)}</td><td>${esc(fmtTaskType(t.tt))}</td><td>${teamCell(t)}</td><td>${esc(t.eng)}</td><td>${esc(t.bnoc)}</td><td>${esc(t.mac)}</td><td>${esc(t.wifi)}</td><td class="l">${esc(t.remarks)}</td></tr>`
     :`<tr><td>${i+1}</td><td>${dateTimeCell(t)}</td><td><b>${esc(t.ticket)}</b></td><td>${esc(t.cat)}</td><td>${esc(t.eng)}</td></tr>`).join('');
   const head=full?'<th>#</th><th>Date</th><th>Ticket ID</th><th>Category</th><th>Task Type</th><th>Team</th><th>Engineer</th><th>BNOC</th><th>MAC</th><th>WiFi</th><th>Remarks</th>'
     :'<th>#</th><th>Date</th><th>Ticket ID</th><th>Category</th><th>Technician</th>';
@@ -8249,7 +8270,7 @@ if(dvTotal) dvTotal.textContent=arr.length;
     <td>${t.ticket}</td>
     <td>${t.mac}</td>
     <td>${t.eng}</td>
-    <td>${fmtTeam(t.tm)}</td>
+    <td>${teamCell(t)}</td>
     <td>${adminEditBtn(t)}</td>
   </tr>`).join('');
   renderDvPagination(arr.length,totalPages);
@@ -8320,7 +8341,7 @@ if(wfTotal) wfTotal.textContent = arr.length;
     <td>${t.ticket}</td>
     <td><span class="chip chip-cat">${t.cat}</span></td>
     <td>${t.eng}</td>
-    <td>${fmtTeam(t.tm)}</td>
+    <td>${teamCell(t)}</td>
     <td><span class="chip chip-yes"><i class="fas fa-circle" style="font-size:.4rem;vertical-align:middle"></i> YES</span></td>
     <td>${adminEditBtn(t)}</td>
   </tr>`).join('');
