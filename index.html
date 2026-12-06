@@ -1499,6 +1499,7 @@ html body .tech-btn.glass-all.glass-all{transition:none !important;}
 #page-alltask .chip,#page-devices .chip,#page-wifi .chip{font-size:.63rem !important;padding:1px 9px}
 #page-alltask td *,#page-devices td *,#page-wifi td *{font-size:inherit}
 #page-alltask td span[style*="font-size"]{font-size:.58rem !important}
+.tm-tech{display:inline-block;color:#c2410c !important;font-size:.68rem !important;font-weight:800 !important;line-height:1.2 !important}
 
 #tr-detail-ov td span{margin-left:5px;white-space:nowrap}
 #tr-detail-ov tr:nth-child(even) td{background:#f3f8fe}
@@ -4641,7 +4642,7 @@ function teamCell(t){
   const tech=String(t.tech||'').trim();
   if(tm==='Single Technician' && tech){
     const safe=tech.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    return tm+`<br><span style="color:#c2410c;font-size:.78rem;font-weight:800;line-height:1.2">${safe}</span>`;
+    return tm+`<br><span class="tm-tech">${safe}</span>`;
   }
   return tm;
 }
