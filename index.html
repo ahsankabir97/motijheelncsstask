@@ -357,6 +357,18 @@ const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzLrnx5cLKn1jP1W4sEK
   }, 'inventory-link');
   const _invDb = getDatabase(_invApp);
   const _INV_SKIP = ['unassigned','deleted','done','serialLog','lan_data','_version'];
+  // Live list of users created inside the Inventory Report (Engineers section). Anyone in this list gets the
+  // Inventory Report option in the Reports menu automatically (e.g. Basudeb, or any newly created user).
+  const _INV_ENG_HIDDEN = ['rupchan','arifuzzaman','maruf'];
+  function _invSetEngineers(arr) {
+    const list = (Array.isArray(arr) ? arr : Object.values(arr || {})).map(x => String(x).toLowerCase()).filter(x => x && _INV_ENG_HIDDEN.indexOf(x) === -1);
+    window._invEngineers = list;
+    try { localStorage.setItem('main_inv_engineers', JSON.stringify(list)); } catch(e) {}
+    try { if (typeof window.applyReportsMenuAccess === 'function') window.applyReportsMenuAccess(); } catch(e) {}
+  }
+  try { _invSetEngineers(JSON.parse(localStorage.getItem('main_inv_engineers') || '[]')); } catch(e) {}
+  onValue(ref(_invDb, 'engineers'), snap => { _invSetEngineers(snap.val() || []); },
+    err => console.error('[inventory engineers] watch failed -', err && (err.code || err.message) || err));
   // Every device an engineer has "Provided" to a technician (status Provided + tech name set)
   window._invLoadProvided = async function() {
     const snap = await get(ref(_invDb, 'inventory'));
@@ -3873,7 +3885,13 @@ function isAmitTamimLike(uname) {
 const TECHTASK_EXTRA_USERS    = ['basudeb'];
 function canSeeInventory() {
   if (!currentUser) return false;
-  return currentUser.role === 'admin' || INVENTORY_ALLOWED_USERS.includes(currentUser.username) || isAmitTamimLike(currentUser.username);
+  return currentUser.role === 'admin' || INVENTORY_ALLOWED_USERS.includes(currentUser.username) || isAmitTamimLike(currentUser.username) || isInventoryEngineer(currentUser.username);
+}
+// Any user that exists in the Inventory Report's Engineers list (Basudeb, or a newly created one) can open the Inventory Report
+function isInventoryEngineer(uname) {
+  uname = String(uname || '').toLowerCase();
+  if (!uname || uname === 'reserved') return false;
+  return (window._invEngineers || []).indexOf(uname) !== -1;
 }
 function canSeeTechTask() {
   if (!currentUser) return false;
@@ -17898,7 +17916,8 @@ html body td.ts .cmt-badge{color:#6d28d9 !important;}
 const ENGS_DEFAULT=['amit','tamim','reserved'];
 // Inventory holders are fixed: Amit, Tamim & Reserved only. Anything else in the saved/synced list is ignored.
 const ENGS_HIDDEN=['rupchan','arifuzzaman','maruf'];
-function cleanEngs(arr){ const a=(Array.isArray(arr)?arr:[]).filter(x=>ENGS_HIDDEN.indexOf(String(x).toLowerCase())===-1); return a.length?a:[...ENGS_DEFAULT]; }
+function reservedLast(a){ return a.filter(x=>String(x).toLowerCase()!=='reserved').concat(a.filter(x=>String(x).toLowerCase()==='reserved')); }
+function cleanEngs(arr){ const a=(Array.isArray(arr)?arr:[]).filter(x=>ENGS_HIDDEN.indexOf(String(x).toLowerCase())===-1); return a.length?reservedLast(a):[...ENGS_DEFAULT]; }
 function getEngineers(){
   try{
     const saved=localStorage.getItem('inv_engineers');
@@ -17907,6 +17926,8 @@ function getEngineers(){
   return [...ENGS_DEFAULT];
 }
 function saveEngineersList(arr){
+  arr=reservedLast(arr);
+  if(arr!==ENGS && typeof ENGS!=='undefined' && Array.isArray(ENGS) && ENGS.length===arr.length){ ENGS.splice(0,ENGS.length,...arr); }
   localStorage.setItem('inv_engineers', JSON.stringify(arr));
   if(window._firebaseReady && window._firebaseDB){
     window._firebaseSet(window._firebaseRef(window._firebaseDB,'engineers'), arr)
