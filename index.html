@@ -17248,9 +17248,22 @@ html body td.ts .cmt-badge{color:#6d28d9 !important;}
 </style>
 <style id="sidebar-fit-fix">
 /* Sidebar: label never runs under the count badge (fixes overlap with real web fonts, e.g. on GitHub Pages) */
-:root{--sidebar-w:224px}
-.sidebar .tab .tab-label{overflow:hidden !important;text-overflow:ellipsis !important;white-space:nowrap !important;flex:1 1 0 !important;min-width:0 !important;font-size:12px !important;letter-spacing:.3px !important}
-.sidebar .tab:hover .tab-label{letter-spacing:.3px !important}
+:root{--sidebar-w:220px}
+.sidebar .tab .tab-label{overflow:hidden !important;text-overflow:ellipsis !important;white-space:nowrap !important;flex:1 1 0 !important;min-width:0 !important;font-size:11.5px !important;letter-spacing:.2px !important}
+.sidebar .tab:hover .tab-label{letter-spacing:.2px !important}
+/* compact sidebar: everything fits on one screen, no scrolling */
+.sidebar{padding-top:6px !important}
+.sidebar .back-row{padding:0 10px 0 !important}
+.sidebar .sidebar-section{padding:9px 18px 4px !important}
+.sidebar .sidebar-section:first-of-type{padding-top:3px !important}
+.sidebar .tab{padding-top:7px !important;padding-bottom:7px !important;margin-top:1px !important;margin-bottom:1px !important}
+.sidebar .sidebar-divider{margin:6px 16px !important}
+.sidebar .sidebar-prepared{padding:7px 14px 8px !important;margin-top:0 !important}
+.sidebar{scrollbar-width:none !important;-ms-overflow-style:none !important}
+.sidebar::-webkit-scrollbar{width:0 !important;height:0 !important;display:none !important}
+.sidebar{min-width:var(--sidebar-w) !important;max-width:var(--sidebar-w) !important;flex:0 0 var(--sidebar-w) !important}
+.sidebar .tab{gap:7px !important;padding-left:12px !important;padding-right:8px !important;margin-right:6px !important}
+.sidebar .tab .tab-icon{width:20px !important}
 .sidebar .tab .badge{flex:0 0 auto !important;margin-left:4px !important;position:relative;z-index:1}
 </style>
 </head>
@@ -17795,10 +17808,10 @@ html body td.ts .cmt-badge{color:#6d28d9 !important;}
     </div>
     <div id="cmtInfo" style="font:700 12px 'Plus Jakarta Sans',sans-serif;color:var(--text2);margin:4px 0 0;"></div>
     <div id="cmtList" class="cmt-list"></div>
-    <div class="fg" style="margin-bottom:8px;"><label>Add a comment</label><textarea id="cmtText" rows="3" maxlength="500" placeholder="Write your comment... (Ctrl+Enter to send)" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();addCmt();}"></textarea></div>
+    <div class="fg" id="cmtComposeWrap" style="margin-bottom:8px;"><label>Add a comment</label><textarea id="cmtText" rows="3" maxlength="500" placeholder="Write your comment... (Ctrl+Enter to send)" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();addCmt();}"></textarea></div>
     <div class="mbtns" style="margin-top:6px;">
       <button class="btn btn-g" onclick="copySerial(window._cmtSerial||'')">📋 Copy MAC</button>
-      <button class="btn btn-b" onclick="addCmt()">💬 Add Comment</button>
+      <button class="btn btn-b" id="cmtAddBtn" onclick="addCmt()">💬 Add Comment</button>
     </div>
   </div>
 </div>
@@ -21837,6 +21850,17 @@ html body button.inv-back-btn.inv-back-btn:active{transform:scale(.96) !importan
   function list(serial){ try{ return ((D.serialLog||{})[serial]||[]).filter(function(h){return h&&h.action==='Comment';}); }catch(x){ return []; } }
   function canDel(h){ return _currentUser==='admin'; }   // only the admin user can delete comments
   function ck(h){ return String(h.date)+'|'+String(h.by||''); }
+  /* Comment permission: admin can comment anywhere. Everyone else can comment ONLY from an engineer's page, and only on a device that is under someone's name — never from All Equipment / Done List / Radio / Deleted pages */
+  function canComment(serial){
+    if(_currentUser==='admin') return true;
+    if(!_currentUser) return false;
+    /* not from All Equipment / Done / Radio / Deleted etc. — only from an engineer's own page */
+    var pg=document.querySelector('.page.active'), pid=pg?String(pg.id||'').replace(/^page-/,''):'';
+    var onEngPage=false; try{ onEngPage=(ENGS||[]).indexOf(pid)>-1; }catch(x){}
+    if(!onEngPage) return false;
+    var it=null; try{ it=findItemBySerial(serial); }catch(x){}
+    return !!(it && it.engineer && String(it.engineer).trim() && it.status!=='Unassigned');
+  }
   window.delCmt=function(serial,key){
     var arr=(D.serialLog||{})[serial]||[], idx=-1;
     for(var i=0;i<arr.length;i++){ if(arr[i]&&arr[i].action==='Comment'&&ck(arr[i])===key){ idx=i; break; } }
@@ -21858,6 +21882,9 @@ html body button.inv-back-btn.inv-back-btn:active{transform:scale(.96) !importan
     document.getElementById('cmtTitle').textContent=serial;
     var it=null; try{ it=findItemBySerial(serial); }catch(x){}
     document.getElementById('cmtInfo').innerHTML = it ? (e(it.name||'—')+' · '+e(it.status||'—')+(it.tech?' · '+e(it.tech):'')+(it.ticket?' · '+e(it.ticket):'')) : '';
+    var okC=canComment(serial), cw=document.getElementById('cmtComposeWrap'), cb=document.getElementById('cmtAddBtn');
+    if(cw) cw.style.display=okC?'':'none';
+    if(cb) cb.style.display=okC?'':'none';
     var arr=list(serial).slice().sort(function(a,b){return new Date(a.date)-new Date(b.date);});
     var box=document.getElementById('cmtList');
     box.innerHTML = arr.length ? arr.map(function(h){
@@ -21877,6 +21904,7 @@ html body button.inv-back-btn.inv-back-btn:active{transform:scale(.96) !importan
   window.addCmt=function(){
     var serial=window._cmtSerial, t=document.getElementById('cmtText'), txt=(t.value||'').trim();
     if(!_currentUser){ toast('🔒 Please login first'); return; }
+    if(!canComment(serial)){ toast('🚫 Only admin can comment here — others can comment from an engineer page'); return; }
     if(!txt){ toast('⚠️ Write a comment first'); return; }
     if(!D.serialLog) D.serialLog={};
     if(!D.serialLog[serial]) D.serialLog[serial]=[];
