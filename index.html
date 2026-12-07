@@ -17246,6 +17246,13 @@ html body td.ts .cmt-badge{color:#6d28d9 !important;}
 #cmtModal .cmt-text{font:600 12.5px 'Plus Jakarta Sans',sans-serif;color:#0f1f4d;white-space:pre-wrap;word-break:break-word;line-height:1.4;}
 #cmtModal .cmt-empty{padding:16px 8px;text-align:center;color:#64748b;font:600 12px 'Plus Jakarta Sans',sans-serif;}
 </style>
+<style id="sidebar-fit-fix">
+/* Sidebar: label never runs under the count badge (fixes overlap with real web fonts, e.g. on GitHub Pages) */
+:root{--sidebar-w:224px}
+.sidebar .tab .tab-label{overflow:hidden !important;text-overflow:ellipsis !important;white-space:nowrap !important;flex:1 1 0 !important;min-width:0 !important;font-size:12px !important;letter-spacing:.3px !important}
+.sidebar .tab:hover .tab-label{letter-spacing:.3px !important}
+.sidebar .tab .badge{flex:0 0 auto !important;margin-left:4px !important;position:relative;z-index:1}
+</style>
 </head>
 <body>
 <__S_OPEN__>(function(){
@@ -21828,13 +21835,13 @@ html body button.inv-back-btn.inv-back-btn:active{transform:scale(.96) !importan
 /* ===== Device comments: any logged-in user can click a MAC and add a comment (comment only - nothing else is changed) ===== */
 (function(){
   function list(serial){ try{ return ((D.serialLog||{})[serial]||[]).filter(function(h){return h&&h.action==='Comment';}); }catch(x){ return []; } }
-  function canDel(h){ return !!_currentUser && (_currentUser==='admin' || h.by===_currentUser); }
+  function canDel(h){ return _currentUser==='admin'; }   // only the admin user can delete comments
   function ck(h){ return String(h.date)+'|'+String(h.by||''); }
   window.delCmt=function(serial,key){
     var arr=(D.serialLog||{})[serial]||[], idx=-1;
     for(var i=0;i<arr.length;i++){ if(arr[i]&&arr[i].action==='Comment'&&ck(arr[i])===key){ idx=i; break; } }
     if(idx<0) return;
-    if(!canDel(arr[idx])){ toast('🚫 You can delete only your own comment'); return; }
+    if(!canDel(arr[idx])){ toast('🚫 Only admin can delete comments'); return; }
     if(!confirm('Delete this comment?')) return;
     arr.splice(idx,1);
     save();
