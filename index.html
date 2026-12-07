@@ -19,10 +19,22 @@
     const dbUser = users && users[user.username];
     if ((dbUser && dbUser.pass === user.pass) || ['arifuzzaman','maruf','sayed','test'].indexOf(user.username) !== -1) {
       document.documentElement.classList.add('l3-restoring');
+      // Refreshed while on Inventory Report / Technician Task / Client Details: open that page instantly,
+      // and keep the main Dashboard hidden so it never flashes.
+      var ok = localStorage.getItem('l3_last_overlay');
+      if (ok === 'inventory' || ok === 'techtask' || ok === 'clientdetails') {
+        document.documentElement.classList.add('l3-ovl-boot', 'l3-ovl-' + ok);
+        setTimeout(function(){ document.documentElement.classList.remove('l3-ovl-boot','l3-ovl-inventory','l3-ovl-techtask','l3-ovl-clientdetails'); }, 8000); // failsafe
+      }
     }
   } catch(e){}
 })();
 </script>
+<style>
+html.l3-ovl-inventory{background:#e8eff9}html.l3-ovl-techtask{background:#f1f4f9}html.l3-ovl-clientdetails{background:#eaf6f0}
+html.l3-ovl-boot body{visibility:hidden}
+html.l3-ovl-boot #page-inventory,html.l3-ovl-boot #page-techtask,html.l3-ovl-boot #page-clientdetails{visibility:visible}
+</style>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='%230d1f5c'/%3E%3Cstop offset='100%25' stop-color='%232196f3'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='6' fill='url(%23g)'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-family='Arial,sans-serif' font-weight='bold' font-size='20' fill='white'%3EL3%3C/text%3E%3C/svg%3E">
 
 <!-- FIREBASE -->
@@ -603,8 +615,8 @@ const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzLrnx5cLKn1jP1W4sEK
   }
 </script>
 
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800;900&family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500;700&family=Baloo+2:wght@500;600;700;800&family=Exo+2:wght@400;500;600;700;800;900&family=Exo+2:wght@400;500;600;700;800;900&family=Roboto+Serif:wght@400;700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800;900&family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500;700&family=Baloo+2:wght@500;600;700;800&family=Exo+2:wght@400;500;600;700;800;900&family=Exo+2:wght@400;500;600;700;800;900&family=Roboto+Serif:wght@400;700;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800;900&family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500;700&family=Baloo+2:wght@500;600;700;800&family=Exo+2:wght@400;500;600;700;800;900&family=Exo+2:wght@400;500;600;700;800;900&family=Roboto+Serif:wght@400;700;900&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
 
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -1524,7 +1536,7 @@ html body .tech-btn.glass-all.glass-all{transition:none !important;}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.css" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.css"></noscript>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.js"></script>
 <style>
 /* flatpickr: match the existing date-input look */
@@ -1558,6 +1570,16 @@ html body .tech-btn.glass-all.glass-all{transition:none !important;}
 #inv-frame,#tech-frame,#cd-frame,#lr-frame,#segun-frame{display:block;width:100%;height:100%;border:0;background:transparent;opacity:0;transition:opacity .7s ease .25s}
 #inv-frame.ready,#tech-frame.ready,#cd-frame.ready,#lr-frame.ready,#segun-frame.ready{opacity:1}
 #app-screen{transition:none}
+html.l3-ovl-inventory{background:#e8eff9}
+html.l3-ovl-techtask{background:#f1f4f9}
+html.l3-ovl-clientdetails{background:#eaf6f0}
+html.l3-ovl-boot #app-screen{visibility:hidden !important}
+html.l3-ovl-boot body{background:transparent !important}
+html.l3-ovl-boot #inv-frame,html.l3-ovl-boot #tech-frame,html.l3-ovl-boot #cd-frame{transition:none !important;opacity:1 !important}
+html.l3-ovl-boot.l3-ovl-inventory #page-inventory{background:#e8eff9 !important}
+html.l3-ovl-boot.l3-ovl-techtask #page-techtask{background:#f1f4f9 !important}
+html.l3-ovl-boot.l3-ovl-clientdetails #page-clientdetails{background:#eaf6f0 !important}
+html.l3-ovl-boot.l3-ovl-inventory #page-inventory,html.l3-ovl-boot.l3-ovl-techtask #page-techtask,html.l3-ovl-boot.l3-ovl-clientdetails #page-clientdetails{visibility:visible !important;opacity:1 !important;pointer-events:auto !important;transform:none !important;transition:none !important}
 body.inv-open #app-screen,body.tech-open #app-screen,body.cd-open #app-screen,body.lr-open #app-screen,body.segun-open #app-screen{transform:none;filter:none}
 @media (prefers-reduced-motion:reduce){#page-inventory,#page-inventory.open,#page-techtask,#page-techtask.open,#page-clientdetails,#page-clientdetails.open,#inv-frame,#tech-frame,#cd-frame,#app-screen{transition:none!important}}
 </style>
@@ -7961,8 +7983,10 @@ function loadOverlayFrame(key){
     c.loaded = true;
   }catch(err){ console.error('Load failed: '+key, err); }
 }
+const _OVL_KEEP=['inventory','techtask','clientdetails'];
 function openOverlay(key){
   const c=_ovl[key];
+  if(_OVL_KEEP.indexOf(key)>-1){ try{ localStorage.setItem('l3_last_overlay',key); }catch(e){} }
   loadOverlayFrame(key);
   const o=document.getElementById(c.page);
   o.setAttribute('aria-hidden','false');
@@ -7971,6 +7995,7 @@ function openOverlay(key){
 }
 function closeOverlay(key){
   const c=_ovl[key];
+  try{ if(localStorage.getItem('l3_last_overlay')===key) localStorage.removeItem('l3_last_overlay'); }catch(e){}
   const o=document.getElementById(c.page);
   document.body.classList.remove(c.cls);
   // The overlay elements are declared further down the page than the session-restore script,
@@ -7987,6 +8012,34 @@ window.addEventListener('load',()=>{
   setTimeout(()=>loadOverlayFrame('leaveroster'),6000);
   setTimeout(()=>{ try{ if(canSeeSegunInventory()) loadOverlayFrame('seguninv'); }catch(e){} },7500);
 });
+// After a refresh, reopen the Inventory Report / Technician Task / Client Details page the user was on
+// (instead of dropping back to the main Dashboard). Cleared when the user presses Back or logs out.
+function _restoreLastOverlay(){
+  if(window._ovlRestored) return; window._ovlRestored=true;
+  const root=document.documentElement;
+  try{
+    if(!currentUser){ root.classList.remove('l3-ovl-boot','l3-ovl-inventory','l3-ovl-techtask','l3-ovl-clientdetails'); return; }
+    const k=localStorage.getItem('l3_last_overlay');
+    // No blue wash / fade-in: show the frame at full opacity straight away and back it with the app's own background colour
+    if(_ovl[k]){
+      const bgs={inventory:'#e8eff9',techtask:'#f1f4f9',clientdetails:'#eaf6f0'};
+      const pg=document.getElementById(_ovl[k].page), fr=document.getElementById(_ovl[k].frame);
+      if(pg) pg.style.background=bgs[k];
+      if(fr){ fr.style.transition='none'; fr.classList.add('ready'); }
+    }
+    if(k==='inventory') openInventory();
+    else if(k==='techtask') openTechTask();
+    else if(k==='clientdetails') openClientDetails();
+    if(!k || !document.body.classList.contains(_ovl[k].cls)){   // not allowed / nothing to restore -> show normal page
+      try{ localStorage.removeItem('l3_last_overlay'); }catch(e){}
+      root.classList.remove('l3-ovl-boot','l3-ovl-inventory','l3-ovl-techtask','l3-ovl-clientdetails'); return;
+    }
+    // overlay is already .open (same look as the boot CSS), so the main page stays covered; now release the boot lock
+    requestAnimationFrame(()=>requestAnimationFrame(()=>root.classList.remove('l3-ovl-boot','l3-ovl-inventory','l3-ovl-techtask','l3-ovl-clientdetails')));
+  }catch(e){ console.error('[restore overlay]',e); root.classList.remove('l3-ovl-boot','l3-ovl-inventory','l3-ovl-techtask','l3-ovl-clientdetails'); }
+}
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',_restoreLastOverlay);
+else _restoreLastOverlay();
 function openInventory(){ if(!canSeeInventory()){ toast('❌ Permission denied!'); return; } openOverlay('inventory'); }
 function closeInventory(){ closeOverlay('inventory'); }
 function openTechTask(){ if(!canSeeTechTask()){ toast('❌ Permission denied!'); return; } openOverlay('techtask'); }
@@ -17177,8 +17230,8 @@ html body .ab.p:hover{color:#fff !important;}
 html body td.ts.ts-prov .tk-sub,html body tr.provided-highlight td.ts .tk-sub,html body tr[data-status="Provided"] td.ts .tk-sub{font-size:12.5px !important;font-weight:800 !important;color:#c2410c !important;line-height:1.25 !important;margin-top:2px !important;font-family:'Exo 2','Plus Jakarta Sans',sans-serif !important;letter-spacing:.2px !important;}
 /* Comments on a device (MAC) */
 .cmt-sub{display:block;width:0;min-width:100%;box-sizing:border-box;margin:3px 0 0;text-align:center;white-space:normal;word-break:break-word;overflow-wrap:anywhere;line-height:1.25;}
-html body td.ts .cmt-sub .cmt-line{font:700 11px 'Plus Jakarta Sans',sans-serif !important;color:#6d28d9 !important;white-space:normal !important;overflow-wrap:anywhere;word-break:break-word;}
-html body td.ts .cmt-sub .cmt-line b{font-weight:800;color:#5b21b6 !important;}
+html body td.ts .cmt-sub .cmt-line{font:600 12px 'Merriweather',serif !important;color:var(--text2) !important;white-space:normal !important;overflow-wrap:anywhere;word-break:break-word;cursor:help;}
+#page-all #allWrap td.ts .cmt-sub .cmt-line,#page-radio td.ts .cmt-sub .cmt-line,#doneWrap td.ts .cmt-sub .cmt-line{font-size:10px !important;}
 html body td.ts .cmt-sub .cmt-more{font:700 9.5px 'Plus Jakarta Sans',sans-serif !important;color:#8b5cf6 !important;}
 html body td.ts .cmt-sub .cmt-x{display:inline-block;margin-left:3px;cursor:pointer;color:#dc2626 !important;font:800 10px 'Plus Jakarta Sans',sans-serif !important;opacity:.75;}
 html body td.ts .cmt-sub .cmt-x:hover{opacity:1;}
@@ -21842,8 +21895,8 @@ html body button.inv-back-btn.inv-back-btn:active{transform:scale(.96) !importan
       box.setAttribute('data-sig',sig);
       var show=arr.slice(-2), more=arr.length-show.length;
       box.innerHTML=(more>0?'<div class="cmt-more">+'+more+' earlier comment'+(more>1?'s':'')+'</div>':'')+
-        show.map(function(h){ return '<div class="cmt-line"><b>'+e(h.by?cap(h.by):'—')+':</b> '+e(h.detail||'')+(canDel(h)?' <span class="cmt-x" title="Delete comment" onclick="event.stopPropagation();delCmt(\''+m[1]+'\',\''+ck(h)+'\')">✕</span>':'')+'</div>'; }).join('');
-      box.title='Click to view / add comments';
+        show.map(function(h){ return '<div class="cmt-line" title="'+e('Comment by '+(h.by?cap(h.by):'Unknown')+(h.date?' • '+new Date(h.date).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):''))+'">'+e(h.detail||'')+(canDel(h)?' <span class="cmt-x" title="Delete comment" onclick="event.stopPropagation();delCmt(\''+m[1]+'\',\''+ck(h)+'\')">✕</span>':'')+'</div>'; }).join('');
+      box.removeAttribute('title');
     });
   }
   var _t=null;
@@ -21855,6 +21908,11 @@ html body button.inv-back-btn.inv-back-btn:active{transform:scale(.96) !importan
 </body>
 </html>
 
+</script>
+
+<script>
+/* Refresh on Inventory / Technician Task / Client Details: open it right now (everything it needs is parsed above) */
+try{ if(typeof _restoreLastOverlay==='function') _restoreLastOverlay(); }catch(e){}
 </script>
 
 <script>
