@@ -3879,7 +3879,7 @@ const INVENTORY_ALLOWED_USERS = ['amit','tamim','test2'];
 // Users created from User Management with the "Amit & Tamim access" box ticked get exactly the same access as Amit / Tamim
 function isAmitTamimLike(uname) {
   if (!uname) return false;
-  if (uname === 'amit' || uname === 'tamim') return true;
+  if (uname === 'amit' || uname === 'tamim' || uname === 'basudeb') return true;
   try { const u = (typeof getUsers === 'function' ? getUsers() : {})[uname]; return !!u && u.accessLike === 'amit-tamim'; } catch(e) { return false; }
 }
 const TECHTASK_EXTRA_USERS    = ['basudeb'];
@@ -4056,7 +4056,7 @@ function setupUserUI() {
     clearFiberBtn.style.display = isAdmin ? 'flex' : 'none';
   }
   // Inventory popup - only for specific users
-const invUsers = ['admin', 'ahsan', 'tamim', 'amit', 'rupchan', 'test2'];
+const invUsers = ['admin', 'ahsan', 'tamim', 'amit', 'rupchan', 'test2','basudeb'];
 const invUsers2 = ['arifuzzaman', 'nazrul', 'sayed', 'maruf', 'test', 'testinguser'];
 const zoneBadge = document.getElementById('zone-badge');
 if (zoneBadge) {
@@ -5559,12 +5559,13 @@ function daSelectedTechs(){
 }
 function daToggleTech(btn){ btn.classList.toggle('active'); daRenderDevices(); }
 // Visibility: only FREE devices (status In-Hand, not Provided) can be picked.
-// Admin sees the In-Hand stock of Amit, Tamim & Reserved. Amit / Tamim see only their own In-Hand stock.
-const DA_ADMIN_STOCK=['amit','tamim','reserved'];
+// Admin sees the In-Hand stock of Amit, Tamim, Basudeb & Reserved. Amit / Tamim / Basudeb (any Inventory Report user) see only their own In-Hand stock.
+const DA_ADMIN_STOCK=['amit','tamim','reserved','basudeb'];
 function daIsAdmin(){ return !!currentUser && currentUser.role==='admin'; }
 function daOwnStockKey(){
   const u=currentUser ? String(currentUser.username||'').toLowerCase() : '';
-  return (u==='amit' || u==='tamim') ? u : '';
+  // Amit / Tamim, and any other user created in the Inventory Report (e.g. Basudeb): their own In-Hand stock
+  return (u==='amit' || u==='tamim' || u==='basudeb' || (typeof isInventoryEngineer==='function' && isInventoryEngineer(u))) ? u : '';
 }
 function daStockKeys(){
   if(daIsAdmin()) return DA_ADMIN_STOCK.slice();
@@ -8532,7 +8533,7 @@ function isStickyUser(u) { return !!u && L3_STICKY_USERS.includes(u.username); }
   } catch(e) { /* offline or Firebase unavailable — keep using local cache */ }
 })();
 function toggleInvBtn() {
-  const invUsers = ['admin', 'ahsan', 'tamim', 'amit', 'rupchan', 'test2'];
+  const invUsers = ['admin', 'ahsan', 'tamim', 'amit', 'rupchan', 'test2','basudeb'];
   if (!currentUser || !(invUsers.includes(currentUser.username) || isAmitTamimLike(currentUser.username))) return;
   const drop = document.getElementById('invIconDrop');
   const zone = document.getElementById('zone-badge');
@@ -13529,7 +13530,7 @@ html body table .glass-all.glass-all,html body table .glass-del.glass-del{-webki
         }
 
         const isAdmin = isAdminUser(currentUser);
-const canDelOngoing = (['admin','rupchan','amit','tamim'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim'));
+const canDelOngoing = (['admin','rupchan','amit','tamim','basudeb'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim'));
 const isEngineerOrAdmin = isAdmin || currentUser.role === 'engineer';
 document.getElementById('toggleDeleteBtn').style.display = canDelOngoing ? 'inline-flex' : 'none';
         document.getElementById('confirmDeleteBtn').style.display = 'none';
@@ -13537,10 +13538,10 @@ document.getElementById('toggleDeleteBtn').style.display = canDelOngoing ? 'inli
         document.getElementById('confirmDeleteCompletedBtn').style.display = 'none';
         document.getElementById('downloadPdfBtn').style.display = isEngineerOrAdmin ? 'inline-flex' : 'none';
 document.getElementById('downloadExcelBtn').style.display = isAdmin ? 'inline-flex' : 'none';
-const canDelAtm = (['admin','tamim','rupchan','amit'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim'));
+const canDelAtm = (['admin','tamim','rupchan','amit','basudeb'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim'));
 const atmDelBtn = document.getElementById('toggleDeleteAtmBtn');
 if (atmDelBtn) atmDelBtn.style.display = canDelAtm ? 'inline-flex' : 'none';
-const canDelLeave = (['admin','tamim','rupchan','amit'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim'));
+const canDelLeave = (['admin','tamim','rupchan','amit','basudeb'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim'));
 const leaveDelBtn = document.getElementById('toggleDeleteLeaveBtn');
 if (leaveDelBtn) leaveDelBtn.style.display = canDelLeave ? 'inline-flex' : 'none';
 const isLeaveAdmin = isAdminUser(currentUser);
@@ -13616,7 +13617,7 @@ loadLeaveEntries();
     // Only real technicians (Sumon, Alamin, Nahid, Fahim) can be a "Technician";
     // only Amit, Tamim, Reserved & Admin can be "Assigned By". Anything else (old test data like Rone / Arifuzzaman) is hidden.
     const MD_TECH_BASE = ['sumon','alamin','nahid','fahim'];
-    const MD_ASSIGNERS = ['amit','tamim','reserved','admin'];
+    const MD_ASSIGNERS = ['amit','tamim','reserved','admin','basudeb'];
     function mdTechKeys() {
         const a = MD_TECH_BASE.slice();
         try { USER_ACCOUNTS.forEach(u => { if (u && u.role === 'technician' && u.active !== false) { [u.name, u.username].forEach(x => { const k = mdKey(x); if (k && a.indexOf(k) === -1) a.push(k); }); } }); } catch(e) {}
@@ -13964,7 +13965,7 @@ loadLeaveEntries();
                 <td><span class="badge bg-${t.person.toLowerCase()}">${t.person}</span></td>
                 <td><span class="badge" style="--chip-color:#4338ca;">${assignedBy}</span></td>
                 <td class="status-working-cell"><span class="status-working"><i class="fas fa-spinner fa-pulse"></i> Working</span></td>
-<td>${(['admin','amit','rupchan','tamim'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim')) ? `<button class="btn-edit" onclick="openEditModal(${t.id})" title="Edit"><i class="fas fa-pen"></i></button>` : '—'}</td></tr>`;
+<td>${(['admin','amit','rupchan','tamim','basudeb'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim')) ? `<button class="btn-edit" onclick="openEditModal(${t.id})" title="Edit"><i class="fas fa-pen"></i></button>` : '—'}</td></tr>`;
             }).join('');
 
         const st = document.getElementById('filterTech').value;
@@ -14919,7 +14920,7 @@ function openEditModal(id) {
     if (!task) return;
     // Kept in sync with the button-visibility list in renderAll() -- only these
     // accounts may edit ongoing tickets, regardless of who it's assigned to.
-    const canEdit = (['admin','amit','rupchan','tamim'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim'));
+    const canEdit = (['admin','amit','rupchan','tamim','basudeb'].includes(currentUser.username)||((JSON.parse(localStorage.getItem('l3_users')||'{}')[currentUser.username]||{}).accessLike==='amit-tamim'));
     if (!canEdit) { showPopup('warning','Access Denied','Only Admin, Amit, Rupchan or Tamim can edit ongoing tasks.'); return; }
 
     _editingTaskId = id;
@@ -15044,7 +15045,7 @@ async function saveEditCompleted() {
     }
 
     function toggleDeleteMode() {
-    if (!['admin','rupchan','amit','tamim'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
+    if (!['admin','rupchan','amit','tamim','basudeb'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
         window._deleteMode = !window._deleteMode;
         const btn = document.getElementById('toggleDeleteBtn');
         const confirmBtn = document.getElementById('confirmDeleteBtn');
@@ -15060,7 +15061,7 @@ async function saveEditCompleted() {
     }
 
     async function deleteSelectedOngoing() {
-    if (!['admin','rupchan','amit','tamim'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
+    if (!['admin','rupchan','amit','tamim','basudeb'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
     const checkboxes = document.querySelectorAll('.ongoing-del-cb:checked');
         if (checkboxes.length === 0) { showPopup('warning','None Selected','No task selected.'); return; }
         askDeleteConfirm(`You are about to delete ${checkboxes.length} task(s). This cannot be undone.`, async () => {
@@ -15080,7 +15081,7 @@ async function saveEditCompleted() {
     }
 
     function toggleDeleteModeCompleted() {
-        if (!['admin','tamim','rupchan','amit'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
+        if (!['admin','tamim','rupchan','amit','basudeb'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
 
         window._deleteModeCompleted = !window._deleteModeCompleted;
         const btn = document.getElementById('toggleDeleteCompletedBtn');
@@ -15097,7 +15098,7 @@ async function saveEditCompleted() {
     }
 
     async function deleteSelectedCompleted() {
-        if (!['admin','tamim','rupchan','amit'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
+        if (!['admin','tamim','rupchan','amit','basudeb'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
         const checkboxes = document.querySelectorAll('.completed-del-cb:checked');
         if (checkboxes.length === 0) { showPopup('warning','None Selected','No task selected.'); return; }
         askDeleteConfirm(`You are about to delete ${checkboxes.length} completed task(s). This cannot be undone.`, async () => {
@@ -15267,7 +15268,7 @@ function downloadCompletedExcel() {
         } catch(e) { showPopup('warning','Error','Could not save entry.'); }
     }
 function toggleDeleteModeAtm() {
-        if (!['admin','tamim','rupchan','amit'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
+        if (!['admin','tamim','rupchan','amit','basudeb'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
         window._deleteModeAtm = !window._deleteModeAtm;
         const btn = document.getElementById('toggleDeleteAtmBtn');
         const confirmBtn = document.getElementById('confirmDeleteAtmBtn');
@@ -15283,7 +15284,7 @@ function toggleDeleteModeAtm() {
     }
 
     async function deleteSelectedAtm() {
-        if (!['admin','tamim','rupchan','amit'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
+        if (!['admin','tamim','rupchan','amit','basudeb'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
         const checkboxes = document.querySelectorAll('.atm-del-cb:checked');
         if (checkboxes.length === 0) { showPopup('warning','None Selected','No entry selected.'); return; }
         askDeleteConfirm(`You are about to delete ${checkboxes.length} entry(s). This cannot be undone.`, async () => {
@@ -15433,7 +15434,7 @@ function toggleDeleteModeAtm() {
     }
 
     function toggleDeleteModeLeave() {
-        if (!['admin','tamim','rupchan','amit'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
+        if (!['admin','tamim','rupchan','amit','basudeb'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
         window._deleteModeLeave = !window._deleteModeLeave;
         const btn = document.getElementById('toggleDeleteLeaveBtn');
         const confirmBtn = document.getElementById('confirmDeleteLeaveBtn');
@@ -15449,7 +15450,7 @@ function toggleDeleteModeAtm() {
     }
 
     async function deleteSelectedLeave() {
-        if (!['admin','tamim','rupchan','amit'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
+        if (!['admin','tamim','rupchan','amit','basudeb'].includes(currentUser?.username)) { showPopup('warning','Access Denied','Only authorized users can delete.'); return; }
         const checkboxes = document.querySelectorAll('.leave-del-cb:checked');
         if (checkboxes.length === 0) { showPopup('warning','None Selected','No entry selected.'); return; }
         askDeleteConfirm(`You are about to delete ${checkboxes.length} entry(s). This cannot be undone.`, async () => {
