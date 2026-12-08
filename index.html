@@ -12251,6 +12251,7 @@ button {
 #dailySchedTable th { padding:6px 5px; font-size:0.58rem; }
 #dailySchedTable th .ds-time { display:block; margin-top:3px; font-size:0.54rem; font-weight:700; color:#5eead4; letter-spacing:0.4px; }
 #dailySchedTable th:nth-child(1) { width:17%; }
+#dailySchedTable th .ds-time-in { margin-top:3px; width:100%; max-width:104px; box-sizing:border-box; background:rgba(255,255,255,0.12); color:#5eead4; border:1px solid rgba(94,234,212,0.55); border-radius:6px; font:700 0.58rem 'Outfit',sans-serif; padding:2px 3px; text-align:center; color-scheme:dark; cursor:pointer; }
 #dailySchedTable td { padding:3px 5px; background:#fff !important; border-right:1px solid rgba(148,163,184,0.28); border-bottom:1px solid rgba(71,85,105,0.30); }
 #dailySchedTable td:last-child, #dailySchedTable th:last-child { border-right:none; }
 #dailySchedTable tr:hover td { background:#fff !important; }
@@ -12986,6 +12987,14 @@ html body table .glass-all.glass-all,html body table .glass-del.glass-del{-webki
 <!-- SECTION: Manage Users (Admin only) -->
 
 <div class="dashboard-section" id="section-duty">
+    <div id="dutyNotifPanel" style="display:none;margin:0 0 10px;background:#fff;border:1px solid rgba(180,83,9,0.35);border-left:4px solid #b45309;border-radius:12px;padding:10px 12px;font-family:'Outfit',sans-serif;">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+            <i class="fas fa-bell" style="color:#b45309;"></i>
+            <b style="font-size:0.74rem;color:#78350f;">Duty changes</b>
+            <button type="button" onclick="dutyNotifMarkRead()" style="margin-left:auto;border:none;background:#0f766e;color:#fff;font:700 0.62rem 'Outfit',sans-serif;border-radius:7px;padding:4px 9px;cursor:pointer;">Mark all read</button>
+        </div>
+        <div id="dutyNotifList" style="max-height:150px;overflow:auto;font-size:0.68rem;color:#334155;line-height:1.5;"></div>
+    </div>
     <div class="card" style="border-top:3px solid #0d9488;">
         <div class="duty-subtabs">
             <button type="button" class="duty-subtab active" id="dutySubOff" onclick="dutySwitchPane('off')"><i class="fas fa-calendar-alt"></i> Offday Duty Schedule</button>
@@ -13050,10 +13059,10 @@ html body table .glass-all.glass-all,html body table .glass-del.glass-del{-webki
                 <thead>
                     <tr>
                         <th>Day</th>
-                        <th><span class="ds-full">Technician-1</span><span class="ds-short">Tech-1</span><span class="ds-time">9:00 AM</span></th>
-                        <th><span class="ds-full">Technician-2</span><span class="ds-short">Tech-2</span><span class="ds-time">9:00 AM</span></th>
-                        <th><span class="ds-full">Technician-3</span><span class="ds-short">Tech-3</span><span class="ds-time">10:00 AM</span></th>
-                        <th><span class="ds-full">Technician-4</span><span class="ds-short">Tech-4</span><span class="ds-time">10:30 AM</span></th>
+                        <th><span class="ds-full">Technician-1</span><span class="ds-short">Tech-1</span><span class="ds-time" data-tcol="c1">9:00 AM</span></th>
+                        <th><span class="ds-full">Technician-2</span><span class="ds-short">Tech-2</span><span class="ds-time" data-tcol="c2">9:00 AM</span></th>
+                        <th><span class="ds-full">Technician-3</span><span class="ds-short">Tech-3</span><span class="ds-time" data-tcol="c3">10:00 AM</span></th>
+                        <th><span class="ds-full">Technician-4</span><span class="ds-short">Tech-4</span><span class="ds-time" data-tcol="c4">10:30 AM</span></th>
                     </tr>
                 </thead>
                 <tbody id="dailySchedBody"></tbody>
@@ -13262,6 +13271,7 @@ html body table .glass-all.glass-all,html body table .glass-del.glass-del{-webki
 <button class="tab-item" id="tab-duty" onclick="showSection('duty')" style="display:none;">
         <div class="tab-icon" style="color:#5eead4;"><i class="fas fa-calendar-alt"></i></div>
         <span class="tab-label">Duty</span>
+        <span class="tab-badge" id="dutyNavBadge" style="display:none;">0</span>
     </button>
 
 
@@ -14178,7 +14188,8 @@ loadLeaveEntries();
     const DUTY_VIEW_ACCESS = ['amit', 'tamim', 'bashudeb', 'test', 'testing'];
     function canViewDuty(user) {
         if (!user) return false;
-        return canManageDuty(user) || (DUTY_VIEW_ACCESS.includes(String(user.username || '').trim().toLowerCase()) || ((JSON.parse(localStorage.getItem('l3_users')||'{}')[String(user.username||'').trim().toLowerCase()]||{}).accessLike==='amit-tamim'));
+        if (canManageDuty(user) || user.role === 'technician' || user.role === 'engineer') return true;
+        return (DUTY_VIEW_ACCESS.includes(String(user.username || '').trim().toLowerCase()) || ((JSON.parse(localStorage.getItem('l3_users')||'{}')[String(user.username||'').trim().toLowerCase()]||{}).accessLike==='amit-tamim'));
     }
     // 4 distinct colours, one per technician (fallback palette for any technician added later)
     const DUTY_COLORS = { sumon: '#0f766e', alamin: '#1d4ed8', nahid: '#7e22ce', fahim: '#c2410c' };
@@ -14527,7 +14538,7 @@ loadLeaveEntries();
         if (next.t1 && next.t1 === next.t2) { showPopup('warning', 'Duplicate', 'Ekoi technician duita column e deya jabe na.'); dutyRender(); return; }
         if (next.t1 || next.t2) dutyState.data[date] = next; else delete dutyState.data[date];
         dutyRender();
-        try { await fbSet(`dutySchedule/${month}/${date}`, (next.t1 || next.t2) ? next : null); }
+        try { await fbSet(`dutySchedule/${month}/${date}`, (next.t1 || next.t2) ? next : null); dutyNotify('Offday schedule ' + date + ': ' + (col === 't1' ? 'Technician-1' : 'Technician-2') + ' → ' + (sel.value ? dutyNameOf(sel.value) : 'blank')); }
         catch (e) { showPopup('warning', 'Save failed', 'Save hoyni — internet check kore abar try korun.'); dutyLoad(true); }
     }
 
@@ -14544,6 +14555,7 @@ loadLeaveEntries();
             const mi = document.getElementById('dutyMonth');
             if (mi.value !== date.slice(0, 7)) { mi.value = date.slice(0, 7); await dutyLoad(); } else dutyRender();
             showPopup('success', 'Holiday added', `${name} (${date}) add hoyeche.`);
+            dutyNotify('Holiday added: ' + name + ' (' + date + ')');
         } catch (e) { showPopup('warning', 'Save failed', 'Holiday save hoyni. Abar try korun.'); }
     }
 
@@ -14553,6 +14565,7 @@ loadLeaveEntries();
         try {
             if (type === 'custom') { await fbSet('dutyHolidays/custom/' + id, null); delete dutyState.custom[id]; }
             else { await fbSet('dutyHolidays/hidden/' + date, true); dutyState.hidden[date] = true; }
+            dutyNotify('Holiday removed (' + date + ')');
             dutyRender();
         } catch (e) { showPopup('warning', 'Failed', 'Remove kora gelo na.'); }
     }
@@ -14564,9 +14577,65 @@ loadLeaveEntries();
         try {
             await Promise.all(keys.map(k => fbSet('dutyHolidays/hidden/' + k, null)));
             keys.forEach(k => delete dutyState.hidden[k]);
+            dutyNotify('Hidden holidays restored for ' + month);
             dutyRender();
         } catch (e) { showPopup('warning', 'Failed', 'Restore kora gelo na.'); }
     }
+
+    // ═══════════════════════════════════════════════════════
+    // DUTY CHANGE NOTIFICATIONS — every change by Sumon / Alamin is logged to Firebase; Admin gets alerted
+    // ═══════════════════════════════════════════════════════
+    const DUTY_NOTIF_SEEN_KEY = 'duty_notif_seen_ts';
+    let dutyNotifItems = [];
+    let dutyNotifPollTimer = null;
+    async function dutyNotify(text) {
+        try {
+            if (!currentUser || isAdminUser(currentUser)) return; // Admin's own changes need no alert
+            const ts = Date.now();
+            await fbSet('dutyNotifications/' + ts + '_' + Math.floor(Math.random() * 1000), {
+                ts, by: String(currentUser.username || ''), byName: String(currentUser.name || currentUser.username || ''), text
+            });
+        } catch (e) {}
+    }
+    function dutyNotifSeen() { try { return +localStorage.getItem(DUTY_NOTIF_SEEN_KEY) || 0; } catch (e) { return 0; } }
+    function dutyNotifRender() {
+        const panel = document.getElementById('dutyNotifPanel'), list = document.getElementById('dutyNotifList');
+        const badge = document.getElementById('dutyNavBadge');
+        if (!panel || !list) return;
+        const adm = isAdminUser(currentUser);
+        const seen = dutyNotifSeen();
+        const unread = dutyNotifItems.filter(n => n.ts > seen).length;
+        if (badge) { badge.textContent = unread > 99 ? '99+' : unread; badge.style.display = (adm && unread) ? '' : 'none'; }
+        if (!adm || !dutyNotifItems.length) { panel.style.display = 'none'; return; }
+        panel.style.display = '';
+        list.innerHTML = dutyNotifItems.slice(0, 30).map(n => {
+            const d = new Date(n.ts);
+            const when = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+            return '<div style="padding:3px 0;border-bottom:1px dashed #e2e8f0;' + (n.ts > seen ? 'font-weight:800;color:#78350f;' : '') + '">' +
+                escapeHtml(n.byName) + ' — ' + escapeHtml(n.text) + ' <span style="color:#94a3b8;font-weight:600;">(' + when + ')</span></div>';
+        }).join('');
+    }
+    function dutyNotifMarkRead() {
+        const top = dutyNotifItems.reduce((a, n) => Math.max(a, n.ts), 0);
+        try { localStorage.setItem(DUTY_NOTIF_SEEN_KEY, String(top || Date.now())); } catch (e) {}
+        dutyNotifRender();
+    }
+    async function dutyNotifPoll() {
+        if (!currentUser || !isAdminUser(currentUser)) return;
+        try {
+            const all = await fbGet('dutyNotifications');
+            dutyNotifItems = Object.values(all || {}).filter(n => n && n.ts).sort((a, b) => b.ts - a.ts).slice(0, 50);
+        } catch (e) { return; }
+        const seen = dutyNotifSeen();
+        const fresh = dutyNotifItems.filter(n => n.ts > seen && n.ts > (dutyNotifPoll.lastPopup || 0));
+        if (fresh.length) {
+            dutyNotifPoll.lastPopup = fresh[0].ts;
+            const f = fresh[0];
+            showPopup('info', 'Duty schedule changed', escapeHtml(f.byName) + ' — ' + escapeHtml(f.text) + (fresh.length > 1 ? ' (+' + (fresh.length - 1) + ' more)' : ''));
+        }
+        dutyNotifRender();
+    }
+    if (!dutyNotifPollTimer) { dutyNotifPollTimer = setInterval(dutyNotifPoll, 25000); setTimeout(dutyNotifPoll, 4000); }
 
     // ═══════════════════════════════════════════════════════
     // DAILY SCHEDULE  (Sunday–Thursday, 4 technicians/day, saved per month; view/edit: Admin, Sumon & Alamin)
@@ -14578,6 +14647,37 @@ loadLeaveEntries();
     const DAILY_COLS = ['c1', 'c2', 'c3', 'c4']; // times: 9:00, 9:00, 10:00, 10:30 (shown in the header)
     let dailyState = {};
     let dailyPollTimer = null;
+    // Header start times — only Admin can change them; stored in Firebase so everyone sees the same times.
+    const DAILY_TIME_DEFAULTS = { c1: '09:00', c2: '09:00', c3: '10:00', c4: '10:30' };
+    let dailyTimes = Object.assign({}, DAILY_TIME_DEFAULTS);
+    function dailyTime12(v) {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(String(v || ''));
+        if (!m) return '';
+        let h = +m[1]; const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12;
+        return h + ':' + m[2] + ' ' + ap;
+    }
+    function canEditDailyTime(user) { return isAdminUser(user); }
+    function dailyRenderTimes() {
+        const adm = canEditDailyTime(currentUser);
+        document.querySelectorAll('#dailySchedTable .ds-time[data-tcol]').forEach(el => {
+            const c = el.dataset.tcol, v = dailyTimes[c] || DAILY_TIME_DEFAULTS[c];
+            if (adm) {
+                const inp = el.querySelector('input');
+                if (inp) { if (document.activeElement !== inp) inp.value = v; return; }
+                el.innerHTML = '<input type="time" class="ds-time-in" value="' + v + '" onchange="dailySetTime(\'' + c + '\', this.value)" title="Change time (Admin only)">';
+            } else {
+                el.textContent = dailyTime12(v);
+            }
+        });
+    }
+    async function dailySetTime(col, val) {
+        if (!canEditDailyTime(currentUser)) { showPopup('warning', 'Access Denied', 'Only Admin can change the duty time.'); dailyRenderTimes(); return; }
+        if (!/^\d{2}:\d{2}$/.test(val || '') || !DAILY_COLS.includes(col)) { dailyRenderTimes(); return; }
+        dailyTimes[col] = val;
+        dailyRenderTimes();
+        try { await fbSet('dailyScheduleTimes', Object.assign({}, dailyTimes)); }
+        catch (e) { showPopup('warning', 'Save failed', 'Time save hoyni — internet check kore abar try korun.'); dailyLoad(true); }
+    }
 
     // Fit the Daily Duty Schedule exactly into the visible screen (rows stretch/shrink) so the page never scrolls.
     function dailyFit() {
@@ -14621,7 +14721,7 @@ loadLeaveEntries();
                 clearInterval(dailyPollTimer); dailyPollTimer = null; return;
             }
             const ae = document.activeElement;
-            if (ae && ae.classList && ae.classList.contains('duty-sel')) return;
+            if (ae && ae.classList && (ae.classList.contains('duty-sel') || ae.classList.contains('ds-time-in'))) return;
             dailyLoad(true);
         }, 20000);
     }
@@ -14666,6 +14766,11 @@ loadLeaveEntries();
             if (!silent) showPopup('warning', 'Load failed', 'Daily schedule load kora gelo na. Internet check korun.');
             if (dailyMonthLoaded !== month) dailyState = {};
         }
+        try {
+            const t = await fbGet('dailyScheduleTimes');
+            dailyTimes = Object.assign({}, DAILY_TIME_DEFAULTS);
+            if (t && typeof t === 'object') DAILY_COLS.forEach(c => { if (/^\d{2}:\d{2}$/.test(t[c] || '')) dailyTimes[c] = t[c]; });
+        } catch (e) {}
         dailyMonthLoaded = month;
         dailyRender();
         dailyFit();
@@ -14677,6 +14782,7 @@ loadLeaveEntries();
         const canEdit = canEditDaily(currentUser);
         const tag = document.getElementById('dailyReadOnlyTag');
         if (tag) tag.style.display = canEdit ? 'none' : 'inline-flex';
+        dailyRenderTimes();
         const techs = activeUsersByRole('technician').map(t => t.username);
         body.innerHTML = DAILY_DAYS.map(d => {
             const row = dailyState[d.key] || {};
@@ -14704,10 +14810,10 @@ loadLeaveEntries();
         const S = 2, PAD = 20, HEAD = 62, TH = 46, RH = 40, FOOT = 26;
         const cols = [
             { t: 'Day', w: 140 },
-            { t: 'Technician-1', time: '9:00 AM', w: 175 },
-            { t: 'Technician-2', time: '9:00 AM', w: 175 },
-            { t: 'Technician-3', time: '10:00 AM', w: 175 },
-            { t: 'Technician-4', time: '10:30 AM', w: 175 }
+            { t: 'Technician-1', time: dailyTime12(dailyTimes.c1) || '9:00 AM', w: 175 },
+            { t: 'Technician-2', time: dailyTime12(dailyTimes.c2) || '9:00 AM', w: 175 },
+            { t: 'Technician-3', time: dailyTime12(dailyTimes.c3) || '10:00 AM', w: 175 },
+            { t: 'Technician-4', time: dailyTime12(dailyTimes.c4) || '10:30 AM', w: 175 }
         ];
         const TW = cols.reduce((a, c) => a + c.w, 0);
         const W = TW + PAD * 2;
@@ -14806,7 +14912,7 @@ loadLeaveEntries();
         const hasAny = vals.length > 0;
         if (hasAny) dailyState[day] = row; else delete dailyState[day];
         dailyRender();
-        try { await fbSet(`dailyScheduleMonthly/${month}/${day}`, hasAny ? row : null); }
+        try { await fbSet(`dailyScheduleMonthly/${month}/${day}`, hasAny ? row : null); dutyNotify('Daily schedule ' + month + ' ' + (DAILY_DAYS.find(x => x.key === day) || {}).label + ': Technician-' + (DAILY_COLS.indexOf(col) + 1) + ' → ' + (sel.value ? dutyNameOf(sel.value) : 'blank')); }
         catch (e) { showPopup('warning', 'Save failed', 'Save hoyni — internet check kore abar try korun.'); dailyLoad(true); }
     }
 
