@@ -12987,14 +12987,6 @@ html body table .glass-all.glass-all,html body table .glass-del.glass-del{-webki
 <!-- SECTION: Manage Users (Admin only) -->
 
 <div class="dashboard-section" id="section-duty">
-    <div id="dutyNotifPanel" style="display:none;margin:0 0 10px;background:#fff;border:1px solid rgba(180,83,9,0.35);border-left:4px solid #b45309;border-radius:12px;padding:10px 12px;font-family:'Outfit',sans-serif;">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
-            <i class="fas fa-bell" style="color:#b45309;"></i>
-            <b style="font-size:0.74rem;color:#78350f;">Duty changes</b>
-            <button type="button" onclick="dutyNotifMarkRead()" style="margin-left:auto;border:none;background:#0f766e;color:#fff;font:700 0.62rem 'Outfit',sans-serif;border-radius:7px;padding:4px 9px;cursor:pointer;">Mark all read</button>
-        </div>
-        <div id="dutyNotifList" style="max-height:150px;overflow:auto;font-size:0.68rem;color:#334155;line-height:1.5;"></div>
-    </div>
     <div class="card" style="border-top:3px solid #0d9488;">
         <div class="duty-subtabs">
             <button type="button" class="duty-subtab active" id="dutySubOff" onclick="dutySwitchPane('off')"><i class="fas fa-calendar-alt"></i> Offday Duty Schedule</button>
@@ -13069,6 +13061,16 @@ html body table .glass-all.glass-all,html body table .glass-del.glass-del{-webki
             </table>
         </div>
         </div><!-- end #dutyPaneDaily -->
+    </div>
+    <div id="dutyNotifPanel" style="display:none;margin:12px 0 0;background:#fff;border:1px solid rgba(180,83,9,0.35);border-left:4px solid #b45309;border-radius:12px;padding:8px 12px;font-family:'Outfit',sans-serif;">
+        <div id="dutyNotifHead" onclick="dutyNotifToggle()" style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;">
+            <i class="fas fa-bell" style="color:#b45309;"></i>
+            <b style="font-size:0.74rem;color:#78350f;">Duty changes</b>
+            <span id="dutyNotifCount" style="display:none;background:#b45309;color:#fff;font-size:0.58rem;font-weight:800;border-radius:10px;padding:1px 7px;"></span>
+            <button type="button" id="dutyNotifReadBtn" onclick="event.stopPropagation();dutyNotifMarkRead()" style="display:none;margin-left:auto;border:none;background:#0f766e;color:#fff;font:700 0.62rem 'Outfit',sans-serif;border-radius:7px;padding:4px 9px;cursor:pointer;">Mark all read</button>
+            <i id="dutyNotifChev" class="fas fa-chevron-up" style="margin-left:auto;color:#b45309;font-size:0.7rem;"></i>
+        </div>
+        <div id="dutyNotifList" style="display:none;margin-top:6px;max-height:150px;overflow:auto;font-size:0.68rem;color:#334155;line-height:1.5;"></div>
     </div>
 </div>
 
@@ -14606,6 +14608,8 @@ loadLeaveEntries();
         const seen = dutyNotifSeen();
         const unread = dutyNotifItems.filter(n => n.ts > seen).length;
         if (badge) { badge.textContent = unread > 99 ? '99+' : unread; badge.style.display = (adm && unread) ? '' : 'none'; }
+        const cnt = document.getElementById('dutyNotifCount');
+        if (cnt) { cnt.textContent = unread; cnt.style.display = unread ? '' : 'none'; }
         if (!adm || !dutyNotifItems.length) { panel.style.display = 'none'; return; }
         panel.style.display = '';
         list.innerHTML = dutyNotifItems.slice(0, 30).map(n => {
@@ -14614,6 +14618,14 @@ loadLeaveEntries();
             return '<div style="padding:3px 0;border-bottom:1px dashed #e2e8f0;' + (n.ts > seen ? 'font-weight:800;color:#78350f;' : '') + '">' +
                 escapeHtml(n.byName) + ' — ' + escapeHtml(n.text) + ' <span style="color:#94a3b8;font-weight:600;">(' + when + ')</span></div>';
         }).join('');
+    }
+    function dutyNotifToggle() {
+        const l = document.getElementById('dutyNotifList'); if (!l) return;
+        const open = l.style.display === 'none';
+        l.style.display = open ? '' : 'none';
+        const rb = document.getElementById('dutyNotifReadBtn'), ch = document.getElementById('dutyNotifChev');
+        if (rb) rb.style.display = open ? '' : 'none';
+        if (ch) { ch.className = 'fas ' + (open ? 'fa-chevron-down' : 'fa-chevron-up'); ch.style.marginLeft = open ? '0' : 'auto'; }
     }
     function dutyNotifMarkRead() {
         const top = dutyNotifItems.reduce((a, n) => Math.max(a, n.ts), 0);
