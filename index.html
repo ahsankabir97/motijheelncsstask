@@ -23070,5 +23070,33 @@ html body .fg .toggle-single.glass-all.is-yes.is-yes *{color:#fff !important;-we
 html body .fg .toggle-single.glass-all.is-no.is-no{
   background:#fff !important;border:1.5px solid var(--border) !important;box-shadow:none !important}
 </style>
+<style>
+/* ===== Back Office / Completed tables: visible row & column dividers + blue serial box ===== */
+#page-runningtask #rt-table thead th:not(:last-child){border-right:1px solid #8fa9e0 !important}
+#page-runningtask #rt-table thead th{border-bottom:2px solid #8fa9e0 !important}
+#page-runningtask #rt-done-table thead th:not(:last-child){border-right:1px solid #7fc4a0 !important}
+#page-runningtask #rt-done-table thead th{border-bottom:2px solid #7fc4a0 !important}
+#page-runningtask #rt-tbody td{border-bottom:1px solid #e0a066 !important}
+#page-runningtask #rt-tbody td:not(:last-child){border-right:1px solid #e0a066 !important}
+#page-runningtask #rt-done-tbody td{border-bottom:1px solid #86c9a2 !important}
+#page-runningtask #rt-done-tbody td:not(:last-child){border-right:1px solid #86c9a2 !important}
+#page-runningtask #rt-table{border-collapse:collapse !important}
+#page-runningtask #rt-done-table{border-collapse:collapse !important}
+/* device serial chips: no icon, blue background, white font */
+#page-runningtask #rt-tbody td .rt-dev,#page-runningtask #rt-done-tbody td .rt-dev,
+#page-runningtask #rt-tbody td .rt-dev *:not(i),#page-runningtask #rt-done-tbody td .rt-dev *:not(i){color:#fff !important;-webkit-text-fill-color:#fff !important}
+#page-runningtask #rt-tbody td .rt-dev,#page-runningtask #rt-done-tbody td .rt-dev{background:#2563eb !important;border:1px solid #1e40af !important;font-weight:800 !important}
+#page-runningtask #rt-tbody td .rt-dev i,#page-runningtask #rt-done-tbody td .rt-dev i,
+#page-runningtask .rt-dev i::before,#page-runningtask .rt-dev::before{display:none !important;content:none !important}
+/* device chips: rectangle */
+#page-runningtask #rt-tbody td .rt-dev,#page-runningtask #rt-done-tbody td .rt-dev{border-radius:4px !important}
+/* serial (#) cell: blue background, white font */
+#page-runningtask #rt-tbody tr td:first-child,
+#page-runningtask #rt-done-tbody tr td:first-child,
+#page-runningtask #rt-tbody tr.rt-row-pending td:first-child,
+#page-runningtask #rt-tbody tr.rt-row-running td:first-child,
+#page-runningtask #rt-done-tbody tr.rt-row-done td:first-child{background:#2563eb !important;color:#fff !important;-webkit-text-fill-color:#fff !important;font-weight:800 !important;text-align:center !important;box-shadow:none !important;border-right:1px solid #1e40af !important;border-bottom:1px solid #1e40af !important}
+</style>
+
 </body>
 </html>
