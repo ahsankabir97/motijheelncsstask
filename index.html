@@ -2615,20 +2615,7 @@ html body #da-overlay #da-box .da-btn.go{background:linear-gradient(135deg,#22c5
       <div class="sb-co">Link3 Technologies Ltd</div>
       <div class="sb-zone" id="zone-badge" style="position:relative;cursor:pointer">
   <i class="fas fa-building"></i> Motijheel Zone
-  <div id="invIconDrop" class="inv-drop-wrap">
-    <a href="#" onclick="openOverlay('inventory');return false;" class="inv-float-circle inv-float-blue" title="Inventory Dashboard">
-      <i class="fas fa-boxes"></i>
-    </a>
-    <a href="#" onclick="openOverlay('techtask');return false;" class="inv-float-circle inv-float-green" title="Technician Dashboard">
-      <i class="fas fa-hard-hat"></i>
-    </a>
-<a href="#" onclick="openOverlay('clientdetails');return false;" class="inv-float-circle" style="background:linear-gradient(145deg,#7c3aed,#a855f7)" title="Client Connection Management">
-      <i class="fas fa-database"></i>
-    </a>
-    <a href="#" onclick="openDeviceAssign();return false;" class="inv-float-circle" style="background:linear-gradient(145deg,#ea580c,#fb923c)" title="Ticket + Device Assign">
-      <i class="fas fa-screwdriver-wrench"></i>
-    </a>
-  </div>
+  <div id="invIconDrop" class="inv-drop-wrap"></div>
   <div id="invIconDrop2" class="inv-drop-wrap">
     <a href="https://ahsankabir97.github.io/SegunbagichaStore/" target="_blank" class="inv-float-circle inv-float-blue" title="Inventory Dashboard">
       <i class="fas fa-boxes"></i>
@@ -8587,6 +8574,7 @@ function isStickyUser(u) { return !!u && L3_STICKY_USERS.includes(u.username); }
   } catch(e) { /* offline or Firebase unavailable — keep using local cache */ }
 })();
 function toggleInvBtn() {
+  return; // shortcut icons removed
   const invUsers = ['admin', 'ahsan', 'tamim', 'amit', 'rupchan', 'test2','basudeb'];
   if (!currentUser || !(invUsers.includes(currentUser.username) || isAmitTamimLike(currentUser.username))) return;
   const drop = document.getElementById('invIconDrop');
@@ -23112,5 +23100,55 @@ html body .fg .toggle-single.glass-all.is-no.is-no{
 #page-runningtask #rt-done-tbody tr.rt-row-done td:first-child{background:#2563eb !important;color:#fff !important;-webkit-text-fill-color:#fff !important;font-weight:800 !important;text-align:center !important;box-shadow:none !important;border-right:1px solid #1e40af !important;border-bottom:1px solid #1e40af !important}
 </style>
 
+<!-- ===== Click effect: soft ripple (ring + glow) at the click point ===== -->
+<style id="l3-click-fx-css">
+.l3-ripple{position:fixed;z-index:2147483647;pointer-events:none;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;
+  border:1.5px solid rgba(37,99,235,.75);
+  background:radial-gradient(circle,rgba(59,130,246,.28) 0%,rgba(59,130,246,.12) 55%,rgba(59,130,246,0) 72%);
+  box-shadow:0 0 14px rgba(59,130,246,.35);
+  will-change:transform,opacity;animation:l3Ripple .75s cubic-bezier(.22,.61,.36,1) forwards}
+.l3-ripple.l3-r2{border-width:1px;border-color:rgba(37,99,235,.4);background:none;box-shadow:none;animation-duration:1s;animation-delay:.08s;opacity:0}
+@keyframes l3Ripple{
+  0%{opacity:.95;transform:scale(.3)}
+  100%{opacity:0;transform:scale(6)}
+}
+@media (prefers-reduced-motion:reduce){.l3-ripple{animation-duration:.01s}}
+</style>
+<script id="l3-click-fx-js">
+(function(){
+  var cssEl=document.getElementById('l3-click-fx-css');
+  function install(doc){
+    try{
+      if(!doc||!doc.body||doc.__l3fx) return;
+      doc.__l3fx=1;
+      if(doc!==document&&cssEl){ var st=doc.createElement('style'); st.textContent=cssEl.textContent; (doc.head||doc.body).appendChild(st); }
+      doc.addEventListener('pointerdown',function(e){
+        if(e.pointerType==='mouse'&&e.button!==0) return;
+        ['','l3-r2'].forEach(function(c){
+          var el=doc.createElement('span');
+          el.className='l3-ripple '+c;
+          el.style.left=e.clientX+'px'; el.style.top=e.clientY+'px';
+          doc.body.appendChild(el);
+          el.addEventListener('animationend',function(){el.remove();});
+          setTimeout(function(){if(el.parentNode)el.remove();},1500);
+        });
+      },true);
+    }catch(err){}
+  }
+  install(document);
+  // Embedded pages (Inventory, Technician, Client Details, Segun, Leave Roster) live in iframes
+  function hook(fr){
+    if(fr.__l3h) return; fr.__l3h=1;
+    var go=function(){ try{ install(fr.contentDocument); }catch(e){} };
+    fr.addEventListener('load',go);
+    go();
+  }
+  function scan(){ document.querySelectorAll('iframe').forEach(hook); }
+  scan();
+  document.addEventListener('DOMContentLoaded',scan);
+  window.addEventListener('load',scan);
+  new MutationObserver(scan).observe(document.documentElement,{childList:true,subtree:true});
+})();
+</script>
 </body>
 </html>
